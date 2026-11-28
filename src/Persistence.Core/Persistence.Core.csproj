@@ -63,6 +63,7 @@
     <EmbeddedResource Include="Data\Migrations\022_AddFactEndedUtc.sql" />
     <EmbeddedResource Include="Data\Migrations\023_AddFactEndReason.sql" />
     <EmbeddedResource Include="Data\Migrations\024_AddFactEndedBy.sql" />
+    <EmbeddedResource Include="Data\Migrations\025_AddModelId.sql" />
   </ItemGroup>
 
   <ItemGroup>
