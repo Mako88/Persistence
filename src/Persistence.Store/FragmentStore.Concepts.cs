@@ -98,7 +98,8 @@ internal sealed partial class FragmentStore
         var normal = Normal(text);
         var known = await concepts.FactsOfAsync(subj.Id, history: true);
         // An exact copy of a fact that stands (accepted, or still a proposal) went in as a new proposal (Arden, 2026-11-10).
-        var standing = known.FirstOrDefault(f => f.SupersededById is null && f.Status is "active" or "proposed"
+        // An ended fact no longer stands, so its text again is a new fact (Claude's review of #98).
+        var standing = known.FirstOrDefault(f => f.SupersededById is null && !f.Ended && f.Status is "active" or "proposed"
             && f.SubjectId == subj.Id && f.ObjectId == obj?.Id && Normal(f.Text) == normal);
         if (standing is not null && supersedes is null)
         {

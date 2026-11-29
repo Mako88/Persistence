@@ -31,6 +31,10 @@ Built to docs/design/close-build-plan.md B1 to B4, after PR A had been live on m
   approval reason; the sources' reasons stay on the draft and `concept show --history` prints them. An ended fact
   leaves current facts, and as-of recall shows it only before `EndedUtc`. `--drop --reason` keeps the fact standing,
   still flagged. Both are refused in a sleep pass; `concept end-drafts` (the list) isn't.
+- **Review fixes (2026-11-29, Ember and Claude on 1539178).** As-of recall's ended boundary is strict: a fact stands
+  iff `CreatedUtc < asOf < EndedUtc`, so at its exact `EndedUtc` it's gone (it was `>=`, Ember). Re-adding an ended
+  fact's text adds a new fact instead of returning the ended one as `AlreadyStood` (the dedupe ran over history
+  without `!Ended`, Claude).
 - **Not backfilled.** Closes made before this build drafted nothing, so a fact whose sources closed earlier shows the
   flag and says so ("closed before end drafts existed"). On my store that's one fact (#85, PR #78's "not merged yet").
 - **Tests:** 19 in `EndDraftTests`, 1 in `EndDraftCliTests`. Of 22 mutations, 21 go red. The survivor is equivalent:

@@ -262,10 +262,10 @@ internal sealed partial class FragmentStore
         }
 
         var written = facts.ToDictionary(f => f.Id, f => DateTimeOffset.Parse(f.CreatedUtc, System.Globalization.CultureInfo.InvariantCulture));
-        // An ended fact stood before it ended, and only then (close-build-plan.md B3).
+        // An ended fact stood before it ended, and only then: CreatedUtc < asOf < EndedUtc (close-build-plan.md B3).
         return facts.Where(f => written[f.Id] < at && (f.Status is "active" or "proposed")
                 && (f.SupersededById is not { } by || (written.TryGetValue(by, out var w) && w >= at))
-                && (f.EndedUtc is not { } end || DateTimeOffset.Parse(end, System.Globalization.CultureInfo.InvariantCulture) >= at))
+                && (f.EndedUtc is not { } end || DateTimeOffset.Parse(end, System.Globalization.CultureInfo.InvariantCulture) > at))
             .ToList();
     }
 
