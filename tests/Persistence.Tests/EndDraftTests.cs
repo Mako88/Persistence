@@ -369,6 +369,38 @@ public sealed class EndDraftTests : IDisposable
     }
 
     [Fact]
+    public async Task AsOf_AnEndedFactStandsOnlyBeforeItsStoredEndedUtc()
+    {
+        // Red if the ended comparison is >= rather than > (Ember's review of 1539178): the lifetime is
+        // CreatedUtc < asOf < EndedUtc, so at the exact stored EndedUtc the fact no longer stands.
+        var (store, _, _, fact, draft) = await DraftedAsync();
+        await store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "the wait ended with the merge");
+        var end = DateTimeOffset.Parse((await FactRowAsync(fact.Id)).EndedUtc!, System.Globalization.CultureInfo.InvariantCulture);
+        const string ask = "How is the Glider doing?";
+
+        Assert.Contains($"#{fact.Id} ", await store.ConceptBlockAsync(ask, asOf: end.AddTicks(-1)));
+        Assert.DoesNotContain($"#{fact.Id} ", await store.ConceptBlockAsync(ask, asOf: end));
+        Assert.DoesNotContain($"#{fact.Id} ", await store.ConceptBlockAsync(ask, asOf: end.AddTicks(1)));
+    }
+
+    [Fact]
+    public async Task ReAddingAnEndedFactsText_AddsANewFact_NotAlreadyStood()
+    {
+        // Red if the 'already stands' dedupe in AddFactWhyAsync doesn't skip ended facts (Claude's review of 1539178):
+        // an ended fact no longer stands, so the same text again is a new fact.
+        var (store, a, b, fact, draft) = await DraftedAsync();
+        await store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "the wait ended with the merge");
+
+        var (again, _, alreadyStood) = await store.AddFactWhyAsync("Glider", "waits on PR 99", [a, b], kind: "thing");
+
+        Assert.False(alreadyStood);
+        Assert.NotEqual(fact.Id, again.Id);
+        Assert.Null(again.EndedUtc);
+        Assert.NotNull((await FactRowAsync(fact.Id)).EndedUtc);
+        Assert.Contains($"#{again.Id} ", await store.ConceptShowAsync("Glider", history: false));
+    }
+
+    [Fact]
     public async Task MigrationsRerun_ChangeNothing()
     {
         // Red if 021 to 024 aren't idempotent on a store that has them (a second open re-runs nothing that fails).
