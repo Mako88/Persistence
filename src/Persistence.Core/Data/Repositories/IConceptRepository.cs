@@ -111,6 +111,9 @@ public interface IConceptRepository
 
     Task<FactEndDraftRow?> GetEndDraftAsync(long id);
 
+    /// <summary>The ended facts whose approved end draft rested on <paramref name="fragmentId"/>'s close.</summary>
+    Task<IReadOnlyList<FactRow>> FactsEndedOnCloseOfAsync(long fragmentId);
+
     /// <summary>The drafts of <paramref name="factIds"/> (every status), newest first per fact.</summary>
     Task<IReadOnlyList<FactEndDraftRow>> EndDraftsOfAsync(IReadOnlyCollection<long> factIds);
 

@@ -36,7 +36,8 @@ internal sealed partial class FragmentStore
             {
                 foreach (var reason in approved.Reasons.Split('\n'))
                 {
-                    sb.Append($"\n    source closed: {Cut(OneLine(reason), 200)}");
+                    // Kept history, not current state: a source may have reopened since (Claude's review of #98, 3).
+                    sb.Append($"\n    at its end: {Cut(OneLine(reason), 200)}");
                 }
             }
 
@@ -95,8 +96,17 @@ internal sealed partial class FragmentStore
         return sb.ToString();
     }
 
-    /// <summary>STUB (red-first commit): replaced in the fix commit.</summary>
-    public Task<string?> StaysEndedNoteAsync(long fragmentId) => Task.FromResult<string?>(null);
+    /// <summary>
+    /// After <paramref name="fragmentId"/> is reopened: what it means for facts whose approved end rested on its close.
+    /// They stay ended, because the end was the self's decision, not a derived mark (Arden #6402). Null when none.
+    /// </summary>
+    public async Task<string?> StaysEndedNoteAsync(long fragmentId)
+    {
+        var ended = await concepts.FactsEndedOnCloseOfAsync(fragmentId);
+        return ended.Count == 0 ? null : string.Join("\n", ended.Select(f =>
+            $"Fact #{f.Id} ended on this close and stays ended (ended {Day(f.EndedUtc)}: the end was a decision). "
+            + "If it holds again, add it again: `concept add` makes a new fact."));
+    }
 
     /// <summary>The pending drafts that rest on <paramref name="fragmentId"/>'s close: what a close just drafted.</summary>
     public async Task<IReadOnlyList<FactEndDraftRow>> EndDraftsRestingOnAsync(long fragmentId)
@@ -145,7 +155,7 @@ internal sealed partial class FragmentStore
         if (await concepts.ApproveEndDraftAsync(id, reason.Trim()) is { } stale)
         {
             throw new RefusedException($"End draft #{id} is stale ({stale}), so it was dropped and fact #{draft.FactId} is unchanged. "
-                + "A fresh draft comes with the next close that closes its last source; or end it by hand later.");
+                + "A fresh draft comes with the next close that closes its last source; if it was never true, `concept reject` it.");
         }
 
         var fact = (await concepts.GetFactAsync(draft.FactId))!;

@@ -174,15 +174,44 @@ public class ConceptRepository : IConceptRepository
     public async Task SetFactStatusAsync(long id, string status, string? resolution)
     {
         await using var c = await SqliteConnectionString.OpenAsync(connectionString);
+        await using var t = await c.BeginTransactionAsync();
         await c.ExecuteAsync("UPDATE Facts SET Status = @status, Resolution = COALESCE(@resolution, Resolution) WHERE Id = @id",
-            new { id, status, resolution });
+            new { id, status, resolution }, t);
+        if (status == "rejected")
+        {
+            await DropPendingEndDraftsOfAsync(c, t, id, $"fact #{id} rejected");
+        }
+
+        await t.CommitAsync();
     }
 
     public async Task SupersedeFactAsync(long oldId, long newId, string? resolution)
     {
         await using var c = await SqliteConnectionString.OpenAsync(connectionString);
+        await using var t = await c.BeginTransactionAsync();
         await c.ExecuteAsync("UPDATE Facts SET SupersededById = @newId, Resolution = COALESCE(@resolution, Resolution) WHERE Id = @oldId",
-            new { oldId, newId, resolution });
+            new { oldId, newId, resolution }, t);
+        await DropPendingEndDraftsOfAsync(c, t, oldId, $"fact #{oldId} superseded by #{newId}");
+        await t.CommitAsync();
+    }
+
+    /// <summary>A fact that stops standing (rejected, superseded) takes its pending end draft with it, in the same write,
+    /// so the drafts list doesn't carry a dead draft until someone tries to approve it (Claude's review of #98, 2).</summary>
+    private static Task<int> DropPendingEndDraftsOfAsync(System.Data.IDbConnection c, System.Data.IDbTransaction t, long factId, string resolution) =>
+        c.ExecuteAsync("UPDATE FactEndDrafts SET Status = 'dropped', ResolvedUtc = @now, Resolution = @resolution WHERE FactId = @factId AND Status = 'pending'",
+            new { factId, resolution, now = Now() }, t);
+
+    public async Task<IReadOnlyList<FactRow>> FactsEndedOnCloseOfAsync(long fragmentId)
+    {
+        await using var c = await SqliteConnectionString.OpenAsync(connectionString);
+        return (await c.QueryAsync<FactRow>(
+            $"""
+            SELECT {string.Join(", ", FactColumns.Split(", ").Select(x => "f." + x))} FROM Facts f
+            WHERE f.EndedUtc IS NOT NULL AND f.Id IN (
+                SELECT d.FactId FROM FactEndDrafts d JOIN FactEndDraftBasis b ON b.DraftId = d.Id
+                WHERE d.Status = 'approved' AND b.FragmentId = @fragmentId)
+            ORDER BY f.Id
+            """, new { fragmentId })).ToList();
     }
 
     public async Task<long> FlagAsync(long factId, string by, string reason)
