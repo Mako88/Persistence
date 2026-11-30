@@ -95,6 +95,9 @@ internal sealed partial class FragmentStore
         return sb.ToString();
     }
 
+    /// <summary>STUB (red-first commit): replaced in the fix commit.</summary>
+    public Task<string?> StaysEndedNoteAsync(long fragmentId) => Task.FromResult<string?>(null);
+
     /// <summary>The pending drafts that rest on <paramref name="fragmentId"/>'s close: what a close just drafted.</summary>
     public async Task<IReadOnlyList<FactEndDraftRow>> EndDraftsRestingOnAsync(long fragmentId)
     {

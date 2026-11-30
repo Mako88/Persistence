@@ -45,4 +45,15 @@ public sealed class EndDraftCliTests : IDisposable
         await Exits(2, "not pending", "concept", "end-draft", "1", "--drop", "--reason", "too late");
         Assert.Contains("No end drafts pending.", await OkAsync("concept", "end-drafts"));
     }
+
+    [Fact]
+    public async Task Reopen_after_approval_says_the_fact_stays_ended()
+    {
+        // Mutation: drop the stays-ended line after `reopen` → red.
+        await OkAsync("add", "Personal", "--content", "PR 99 waits on review.", "--state");
+        await OkAsync("concept", "add", "Glider", "--fact", "waits on PR 99", "--source", "1", "--kind", "thing");
+        await OkAsync("close", "1", "--ended-by", "commit:Persistence@abcdef1", "--reason", "PR 99 merged");
+        await OkAsync("concept", "end-draft", "1", "--approve", "--reason", "the wait ended");
+        Assert.Contains("Fact #1 ended on this close and stays ended", await OkAsync("reopen", "1", "--reason", "reverted"));
+    }
 }
