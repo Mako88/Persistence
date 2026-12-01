@@ -24,6 +24,13 @@ public record FactRow(
     public bool Ended => EndedUtc is not null;
 }
 
+/// <summary>What approving an end draft did: ended the fact (both empty), dropped it as <see cref="Stale"/>, or wrote
+/// nothing because the fact is still a proposal.</summary>
+public record EndDraftApproval(string? Stale, bool FactProposed)
+{
+    public bool Approved => Stale is null && !FactProposed;
+}
+
 /// <summary>One source fragment of a fact, with its close (all null while the fragment is open).</summary>
 public record FactSourceCloseRow(long FactId, long FragmentId, string? ClosedUtc, string? EndedBy, string? Reason)
 {
@@ -111,6 +118,9 @@ public interface IConceptRepository
 
     Task<FactEndDraftRow?> GetEndDraftAsync(long id);
 
+    /// <summary>The ended facts whose approved end draft rested on <paramref name="fragmentId"/>'s close.</summary>
+    Task<IReadOnlyList<FactRow>> FactsEndedOnCloseOfAsync(long fragmentId);
+
     /// <summary>The drafts of <paramref name="factIds"/> (every status), newest first per fact.</summary>
     Task<IReadOnlyList<FactEndDraftRow>> EndDraftsOfAsync(IReadOnlyCollection<long> factIds);
 
@@ -119,9 +129,10 @@ public interface IConceptRepository
     /// <summary>
     /// Approves draft <paramref name="id"/> in one transaction that first revalidates it (B2's four checks). On success
     /// the fact gets EndedUtc, EndReason (= <paramref name="reason"/>) and EndedBy, and null is returned. If a check
-    /// fails, nothing on the fact changes, the draft is dropped as stale, and the failed check is returned.
+    /// fails, nothing on the fact changes, the draft is dropped as stale, and the failed check is returned. If the checks
+    /// hold but the fact is still a proposal, nothing is written and <see cref="EndDraftApproval.FactProposed"/> is set.
     /// </summary>
-    Task<string?> ApproveEndDraftAsync(long id, string reason);
+    Task<EndDraftApproval> ApproveEndDraftAsync(long id, string reason);
 
     /// <summary>Drops a pending draft with the self's reason. False if it wasn't pending.</summary>
     Task<bool> DropEndDraftAsync(long id, string resolution);

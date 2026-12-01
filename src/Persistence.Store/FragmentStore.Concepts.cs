@@ -93,6 +93,12 @@ internal sealed partial class FragmentStore
             {
                 throw new RefusedException($"Fact #{old} no longer stands ({replaced.Status}{(replaced.SupersededById is { } by ? $", superseded by #{by}" : "")}).");
             }
+
+            // An ended fact isn't current, and replacing it would make its history read both ways (Arden #6402).
+            if (replaced.Ended)
+            {
+                throw new RefusedException($"Fact #{old} ended {Day(replaced.EndedUtc)}: it isn't current, so there is nothing to supersede; add the new fact on its own.");
+            }
         }
 
         var normal = Normal(text);
@@ -147,7 +153,8 @@ internal sealed partial class FragmentStore
         }
 
         await concepts.SetFactStatusAsync(id, "active", $"accepted {Today()}{(reason is null ? "" : $": {reason}")}");
-        if (fact.Supersedes is { } old && await concepts.GetFactAsync(old) is { SupersededById: null })
+        // Not a fact that ended since the proposal was made: an ended fact isn't superseded (Arden #6402).
+        if (fact.Supersedes is { } old && await concepts.GetFactAsync(old) is { SupersededById: null, Ended: false })
         {
             await concepts.SupersedeFactAsync(old, id, $"superseded by #{id}");
         }
@@ -156,7 +163,9 @@ internal sealed partial class FragmentStore
         return (await concepts.GetFactAsync(id))!;
     }
 
-    /// <summary>The self rejects a fact (a proposal, or an active one it finds wrong): kept, with the reason, never offered again.</summary>
+    /// <summary>The self rejects a fact (a proposal, or an active one it finds wrong): kept, with the reason, never offered again.
+    /// An ended fact may be rejected too: 'ended' says it stopped being true, 'rejected' that it never was, and both
+    /// marks stay (Arden #6402). The fact's pending end draft is dropped in the same write.</summary>
     public async Task<FactRow> RejectFactAsync(long id, string reason)
     {
         if (string.IsNullOrWhiteSpace(reason))

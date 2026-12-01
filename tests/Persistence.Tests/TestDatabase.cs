@@ -20,15 +20,21 @@ internal static class TestDatabase
     /// repositories use, to be sure we target the right pool.
     /// </para>
     /// <para>
-    /// Deletion is best-effort (with a finalizer-nudged retry for connections awaiting finalization):
-    /// a temp file that still won't delete is harmless — it lives in the OS temp directory and is
-    /// reclaimed there — so teardown never throws and fails an unrelated test over it.
+    /// Tests that open a raw connection with Foreign Keys=False (to write states no command writes) get a pool of
+    /// their own, keyed by that string, so it is cleared too. Then the database and its -wal, -shm and -journal
+    /// sidecars are deleted: a pooled connection left open keeps its WAL, and on 2026-11-29 ~2.9 GB of those filled
+    /// the /tmp tmpfs everyone on home shares, so "the OS reclaims temp files" does not hold here.
+    /// </para>
+    /// <para>
+    /// Deletion is best-effort (with a finalizer-nudged retry for connections awaiting finalization), so teardown
+    /// never throws and fails an unrelated test over it.
     /// </para>
     /// </summary>
     public static void Cleanup(string databasePath)
     {
-        using (var connection = new SqliteConnection(SqliteConnectionString.For(databasePath)))
+        foreach (var connectionString in new[] { SqliteConnectionString.For(databasePath), $"Data Source={databasePath};Foreign Keys=False;" })
         {
+            using var connection = new SqliteConnection(connectionString);
             SqliteConnection.ClearPool(connection);
         }
 
@@ -36,9 +42,12 @@ internal static class TestDatabase
         {
             try
             {
-                if (File.Exists(databasePath))
+                foreach (var path in new[] { databasePath, databasePath + "-wal", databasePath + "-shm", databasePath + "-journal" })
                 {
-                    File.Delete(databasePath);
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
                 }
 
                 return;

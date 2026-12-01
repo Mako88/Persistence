@@ -174,15 +174,44 @@ public class ConceptRepository : IConceptRepository
     public async Task SetFactStatusAsync(long id, string status, string? resolution)
     {
         await using var c = await SqliteConnectionString.OpenAsync(connectionString);
+        await using var t = await c.BeginTransactionAsync();
         await c.ExecuteAsync("UPDATE Facts SET Status = @status, Resolution = COALESCE(@resolution, Resolution) WHERE Id = @id",
-            new { id, status, resolution });
+            new { id, status, resolution }, t);
+        if (status == "rejected")
+        {
+            await DropPendingEndDraftsOfAsync(c, t, id, $"fact #{id} rejected");
+        }
+
+        await t.CommitAsync();
     }
 
     public async Task SupersedeFactAsync(long oldId, long newId, string? resolution)
     {
         await using var c = await SqliteConnectionString.OpenAsync(connectionString);
+        await using var t = await c.BeginTransactionAsync();
         await c.ExecuteAsync("UPDATE Facts SET SupersededById = @newId, Resolution = COALESCE(@resolution, Resolution) WHERE Id = @oldId",
-            new { oldId, newId, resolution });
+            new { oldId, newId, resolution }, t);
+        await DropPendingEndDraftsOfAsync(c, t, oldId, $"fact #{oldId} superseded by #{newId}");
+        await t.CommitAsync();
+    }
+
+    /// <summary>A fact that stops standing (rejected, superseded) takes its pending end draft with it, in the same write,
+    /// so the drafts list doesn't carry a dead draft until someone tries to approve it (Claude's review of #98, 2).</summary>
+    private static Task<int> DropPendingEndDraftsOfAsync(System.Data.IDbConnection c, System.Data.IDbTransaction t, long factId, string resolution) =>
+        c.ExecuteAsync("UPDATE FactEndDrafts SET Status = 'dropped', ResolvedUtc = @now, Resolution = @resolution WHERE FactId = @factId AND Status = 'pending'",
+            new { factId, resolution, now = Now() }, t);
+
+    public async Task<IReadOnlyList<FactRow>> FactsEndedOnCloseOfAsync(long fragmentId)
+    {
+        await using var c = await SqliteConnectionString.OpenAsync(connectionString);
+        return (await c.QueryAsync<FactRow>(
+            $"""
+            SELECT {string.Join(", ", FactColumns.Split(", ").Select(x => "f." + x))} FROM Facts f
+            WHERE f.EndedUtc IS NOT NULL AND f.Id IN (
+                SELECT d.FactId FROM FactEndDrafts d JOIN FactEndDraftBasis b ON b.DraftId = d.Id
+                WHERE d.Status = 'approved' AND b.FragmentId = @fragmentId)
+            ORDER BY f.Id
+            """, new { fragmentId })).ToList();
     }
 
     public async Task<long> FlagAsync(long factId, string by, string reason)
@@ -310,7 +339,7 @@ public class ConceptRepository : IConceptRepository
         return (await c.QueryAsync<FactEndDraftRow>($"SELECT {DraftColumns} FROM FactEndDrafts WHERE Status = 'pending' ORDER BY Id")).ToList();
     }
 
-    public async Task<string?> ApproveEndDraftAsync(long id, string reason)
+    public async Task<EndDraftApproval> ApproveEndDraftAsync(long id, string reason)
     {
         await using var c = await SqliteConnectionString.OpenAsync(connectionString);
         await using var tx = await c.BeginTransactionAsync();
@@ -321,7 +350,15 @@ public class ConceptRepository : IConceptRepository
             await c.ExecuteAsync("UPDATE FactEndDrafts SET Status = 'dropped', ResolvedUtc = @now, Resolution = @why WHERE Id = @id",
                 new { id, why = $"stale: {stale}", now = Now() }, tx);
             await tx.CommitAsync();
-            return stale;
+            return new EndDraftApproval(stale, FactProposed: false);
+        }
+
+        // A proposal the self never accepted doesn't end: approving the end isn't accepting that it was true (Ember on
+        // #100). Nothing is written; the draft stays pending for after the self accepts or rejects the fact.
+        if (await c.ExecuteScalarAsync<string>("SELECT Status FROM Facts WHERE Id = @fact", new { fact = draft.FactId }, tx) == "proposed")
+        {
+            await tx.RollbackAsync();
+            return new EndDraftApproval(null, FactProposed: true);
         }
 
         var now = Now();
@@ -330,7 +367,7 @@ public class ConceptRepository : IConceptRepository
         await c.ExecuteAsync("UPDATE FactEndDrafts SET Status = 'approved', ResolvedUtc = @now, Resolution = @reason WHERE Id = @id",
             new { id, reason, now }, tx);
         await tx.CommitAsync();
-        return null;
+        return new EndDraftApproval(null, FactProposed: false);
     }
 
     /// <summary>B2's approval checks, read inside the approving transaction: which one fails, or null when all hold.</summary>

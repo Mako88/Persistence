@@ -32,8 +32,29 @@ public sealed class EndDraftTests : IDisposable
     private static async Task<long> Add(FragmentStore store, string content, bool state = false) =>
         (await store.AddAsync("Personal", content, null, 0.5f, null, [], false, isState: state)).Id;
 
-    private static Task<FactRow> Fact(FragmentStore store, string text, params long[] sources) =>
+    /// <summary>A fact the self has accepted: Glider's kind is unconfirmed, so it counts as a person and the add is a
+    /// proposal, and approval refuses to end a proposal (Ember on #100). <see cref="Proposal"/> leaves it proposed.</summary>
+    private static async Task<FactRow> Fact(FragmentStore store, string text, params long[] sources)
+    {
+        var fact = await Proposal(store, text, sources);
+        return fact.Status == "proposed" ? await store.AcceptFactAsync(fact.Id, "test fixture: accepted") : fact;
+    }
+
+    private static Task<FactRow> Proposal(FragmentStore store, string text, params long[] sources) =>
         store.AddFactAsync("Glider", text, sources, kind: "thing");
+
+    /// <summary>As <see cref="DraftedAsync"/>, but the fact is still a proposal when its sources close.</summary>
+    private async Task<(FragmentStore Store, FactRow Fact, FactEndDraftRow Draft)> DraftedProposalAsync()
+    {
+        var store = await OpenAsync();
+        var a = await Add(store, "PR 99 waits on Ember's review.", state: true);
+        var b = await Add(store, "The glider wing waits on PR 99.", state: true);
+        var fact = await Proposal(store, "waits on PR 99", a, b);
+        Assert.Equal("proposed", fact.Status);
+        await store.CloseAsync(a, RefA, "PR 99 merged as abcdef1");
+        await store.CloseAsync(b, RefA, "the wing went ahead once abcdef1 landed");
+        return (store, fact, (await DraftsAsync(fact.Id)).Single());
+    }
 
     /// <summary>Raw SQL, foreign keys off: how a test makes the states no command writes, or disables an earlier drop.</summary>
     private async Task SqlAsync(string sql, object? args = null)
@@ -226,7 +247,7 @@ public sealed class EndDraftTests : IDisposable
         Assert.DoesNotContain($"#{fact.Id} ", await store.ConceptShowAsync("Glider", history: false));
         var history = await store.ConceptShowAsync("Glider", history: true);
         Assert.Contains($"ended {DateTimeOffset.UtcNow:yyyy-MM-dd}: the wait ended with the merge (ended by {RefA})", history);
-        Assert.Contains($"source closed: #{a}: PR 99 merged as abcdef1", history);
+        Assert.Contains($"at its end: #{a}: PR 99 merged as abcdef1", history);
         Assert.DoesNotContain($"#{fact.Id} ", await store.ConceptBlockAsync("How is the Glider doing?"));
         Assert.Contains($"#{fact.Id} ", await store.ConceptBlockAsync("How is the Glider doing?", asOf: before));
         Assert.DoesNotContain($"#{fact.Id} ", await store.ConceptBlockAsync("How is the Glider doing?", asOf: DateTimeOffset.UtcNow.AddSeconds(5)));
@@ -246,6 +267,64 @@ public sealed class EndDraftTests : IDisposable
         var shown = await store.ConceptShowAsync("Glider", history: false);
         Assert.Contains($"#{fact.Id} [sources closed]", shown);
         Assert.Contains($"no end draft pending: #{draft.Id} was dropped (still waiting in practice)", shown);
+        Assert.Contains("not pending", await RefusedAsync(() => store.DecideEndDraftAsync(draft.Id, true, false, "now")));
+    }
+
+    // ---- Ember on #100: a proposal's end isn't approved until the self accepts the fact ----
+
+    [Fact]
+    public async Task Approve_OnAProposedFact_Refuses_FactAndDraftUnchanged()
+    {
+        // Red if approval ends a fact that is still Status=proposed, or if the refusal drops the draft as stale.
+        var (store, fact, draft) = await DraftedProposalAsync();
+        var factBefore = await FactRowAsync(fact.Id);
+
+        var refused = await RefusedAsync(() => store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "the wait ended"));
+
+        Assert.Contains("still a proposal", refused);
+        Assert.Contains($"`concept accept {fact.Id}`", refused);
+        Assert.Contains($"`concept reject {fact.Id} --reason <why>`", refused);
+        Assert.DoesNotContain("stale", refused);
+        Assert.Equal(factBefore, await FactRowAsync(fact.Id));
+        Assert.Equal(draft, (await DraftsAsync(fact.Id)).Single());
+        Assert.Contains($"end draft #{draft.Id} pending, but fact #{fact.Id} is still a proposal",
+            await store.ConceptShowAsync("Glider", history: false));
+    }
+
+    [Fact]
+    public async Task Approve_AfterAcceptingTheProposal_EndsTheFact_WithTheSameDraft()
+    {
+        // Red if the refusal consumed the draft, or acceptance invalidates it (it changes no source or close).
+        var (store, fact, draft) = await DraftedProposalAsync();
+        await RefusedAsync(() => store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "too early"));
+
+        await store.AcceptFactAsync(fact.Id, "it was true");
+        var said = await store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "the wait ended with the merge");
+
+        Assert.Contains($"Fact #{fact.Id} ended", said);
+        var ended = await FactRowAsync(fact.Id);
+        Assert.Equal("active", ended.Status);
+        Assert.Equal("the wait ended with the merge", ended.EndReason);
+        Assert.Equal(RefA, ended.EndedBy);
+        var d = (await DraftsAsync(fact.Id)).Single();
+        Assert.Equal(draft.Id, d.Id);
+        Assert.Equal("approved", d.Status);
+    }
+
+    [Fact]
+    public async Task Reject_OfAProposalWithAPendingDraft_DropsTheDraft_InTheSameWrite()
+    {
+        // Red if rejecting a proposal leaves its draft pending (the existing transactional drop, pinned for proposals).
+        var (store, fact, draft) = await DraftedProposalAsync();
+
+        await store.RejectFactAsync(fact.Id, "never true");
+
+        var row = await FactRowAsync(fact.Id);
+        Assert.Equal("rejected", row.Status);
+        Assert.Null(row.EndedUtc);
+        var d = (await DraftsAsync(fact.Id)).Single();
+        Assert.Equal("dropped", d.Status);
+        Assert.Contains($"fact #{fact.Id} rejected", d.Resolution);
         Assert.Contains("not pending", await RefusedAsync(() => store.DecideEndDraftAsync(draft.Id, true, false, "now")));
     }
 
@@ -398,6 +477,176 @@ public sealed class EndDraftTests : IDisposable
         Assert.Null(again.EndedUtc);
         Assert.NotNull((await FactRowAsync(fact.Id)).EndedUtc);
         Assert.Contains($"#{again.Id} ", await store.ConceptShowAsync("Glider", history: false));
+    }
+
+    // ---- Follow-up to #98 (Claude's review 2-3, Arden #6402): what can be done to an ended fact ----
+
+    /// <summary>A store whose fact "waits on PR 99" has ended by an approved draft.</summary>
+    private async Task<(FragmentStore Store, long A, long B, FactRow Fact)> EndedAsync()
+    {
+        var (store, a, b, fact, draft) = await DraftedAsync();
+        await store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "the wait ended with the merge");
+        return (store, a, b, fact);
+    }
+
+    [Fact]
+    public async Task ReAddingAnEndedFactsText_FromAFreshSource_AddsANewOpenFact()
+    {
+        // Red if the dedupe swallows it. Claude's probe shape: the state came back, cited by a new fragment, so the
+        // new fact is standing with an open source and no [sources closed] mark.
+        var (store, _, _, fact) = await EndedAsync();
+        var c = await Add(store, "PR 99 was reverted, so the glider waits on it again.", state: true);
+
+        var (again, _, alreadyStood) = await store.AddFactWhyAsync("Glider", "waits on PR 99", [c], kind: "thing");
+
+        Assert.False(alreadyStood);
+        Assert.NotEqual(fact.Id, again.Id);
+        var shown = await store.ConceptShowAsync("Glider", history: false);
+        Assert.Contains($"#{again.Id} ", shown);
+        Assert.DoesNotContain("[sources closed]", shown);
+        Assert.True((await store.AddFactWhyAsync("Glider", "waits on PR 99", [c], kind: "thing")).AlreadyStood);
+    }
+
+    [Fact]
+    public async Task Supersede_OfAnEndedFact_IsRefused_AndChangesNothing()
+    {
+        // Red if --supersedes accepts an ended fact (it would read as both replaced and ended). Arden #6402.
+        var (store, _, _, fact) = await EndedAsync();
+        var c = await Add(store, "The glider now waits on PR 100.", state: true);
+
+        var refused = await RefusedAsync(() => store.AddFactWhyAsync("Glider", "waits on PR 100", [c], kind: "thing", supersedes: fact.Id));
+
+        Assert.Contains($"Fact #{fact.Id} ended", refused);
+        Assert.Contains("add the new fact on its own", refused);
+        Assert.Null((await FactRowAsync(fact.Id)).SupersededById);
+        Assert.DoesNotContain("waits on PR 100", await store.ConceptShowAsync("Glider", history: true));
+    }
+
+    [Fact]
+    public async Task Accepting_AProposalThatSupersedesAFactThatEndedSince_LeavesTheEndedFactUnreplaced()
+    {
+        // Red if accept marks an ended fact superseded: the proposal was made while the old fact stood, and the old
+        // fact ended before the self accepted it.
+        var (store, _, _, fact, draft) = await DraftedAsync();
+        var c = await Add(store, "The glider now waits on PR 100.", state: true);
+        var proposal = await store.AddFactAsync("Glider", "waits on PR 100", [c], kind: "thing", extractedBy: "extractor:test", supersedes: fact.Id);
+        Assert.Equal("proposed", proposal.Status);
+        await store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "the wait ended with the merge");
+
+        var accepted = await store.AcceptFactAsync(proposal.Id, "right");
+
+        Assert.Equal("active", accepted.Status);
+        var old = await FactRowAsync(fact.Id);
+        Assert.NotNull(old.EndedUtc);
+        Assert.Null(old.SupersededById);
+    }
+
+    [Fact]
+    public async Task Reject_OfAnEndedFact_IsAllowed_AndHistoryKeepsBothMarks()
+    {
+        // Red if reject refuses an ended fact, or reject clears the end. 'Ended' = stopped being true; 'rejected' =
+        // never true (Claude 1576577845071839243, Arden 1576577936901931050).
+        var (store, _, _, fact) = await EndedAsync();
+
+        var rejected = await store.RejectFactAsync(fact.Id, "the extractor misread it: the glider never waited on PR 99");
+
+        Assert.Equal("rejected", rejected.Status);
+        Assert.NotNull(rejected.EndedUtc);
+        Assert.Equal("the wait ended with the merge", rejected.EndReason);
+        Assert.DoesNotContain($"#{fact.Id} ", await store.ConceptShowAsync("Glider", history: false));
+        // Both marks on the fact's own line. (History shows a rejection's status, not its reason, for any rejected
+        // fact; that predates this.)
+        var line = (await store.ConceptShowAsync("Glider", history: true)).Split('\n').Single(l => l.Contains($"#{fact.Id} "));
+        Assert.Contains("rejected", line);
+        Assert.Contains("ended ", line);
+        Assert.Contains("the wait ended with the merge", line);
+    }
+
+    [Fact]
+    public async Task Reject_DropsTheFactsPendingDraft_InTheSameWrite()
+    {
+        // Red if a rejected fact's draft stays pending (Claude 2: the list carried a dead draft until someone tried it),
+        // or if the drop takes another fact's draft with it.
+        var (store, _, _, fact, draft) = await DraftedAsync();
+        var c = await Add(store, "The canopy waits on the mould.", state: true);
+        var other = await Fact(store, "canopy waits on the mould", c);
+        await store.CloseAsync(c, RefB, "the mould arrived");
+        var othersDraft = (await DraftsAsync(other.Id)).Single();
+
+        await store.RejectFactAsync(fact.Id, "never true");
+
+        var d = (await DraftsAsync(fact.Id)).Single();
+        Assert.Equal("dropped", d.Status);
+        Assert.Contains($"fact #{fact.Id} rejected", d.Resolution);
+        Assert.Equal("pending", (await DraftsAsync(other.Id)).Single(x => x.Id == othersDraft.Id).Status);
+        Assert.DoesNotContain($"end draft #{draft.Id},", await store.EndDraftsAsync());
+    }
+
+    [Fact]
+    public async Task Supersede_DropsTheOldFactsPendingDraft_InTheSameWrite()
+    {
+        // Red if a superseded fact's draft stays pending.
+        var (store, _, _, fact, _) = await DraftedAsync();
+        var c = await Add(store, "The glider now waits on PR 100.", state: true);
+
+        var next = await store.AddFactAsync("Glider", "waits on PR 100", [c], kind: "thing", supersedes: fact.Id);
+        // From a Personal source it's a proposal: the old fact is replaced, and its draft dropped, when the self accepts.
+        Assert.Equal("proposed", next.Status);
+        Assert.Equal("pending", (await DraftsAsync(fact.Id)).Single().Status);
+        await store.AcceptFactAsync(next.Id, "right");
+
+        var d = (await DraftsAsync(fact.Id)).Single();
+        Assert.Equal("dropped", d.Status);
+        Assert.Contains($"fact #{fact.Id} superseded by #{next.Id}", d.Resolution);
+    }
+
+    [Fact]
+    public async Task Stale_FactRejected()
+    {
+        // Red if approval's check 1 only looks at EndedUtc (Claude's mutation: `fact is null || fact.Ended`). The drop
+        // in reject's write is undone by raw SQL, so the approval check is what's tested.
+        var (store, _, _, fact, draft) = await DraftedAsync();
+        await SqlAsync("UPDATE Facts SET Status = 'rejected' WHERE Id = @f", new { f = fact.Id });
+        await AssertStaleAsync(store, fact, draft, "no longer stands");
+    }
+
+    [Fact]
+    public async Task Stale_FactSuperseded()
+    {
+        // Red as above, for the superseded half of check 1.
+        var (store, _, _, fact, draft) = await DraftedAsync();
+        var c = await Add(store, "unrelated", state: true);
+        var other = await Fact(store, "something else", c);
+        await SqlAsync("UPDATE Facts SET SupersededById = @o WHERE Id = @f", new { f = fact.Id, o = other.Id });
+        await AssertStaleAsync(store, fact, draft, "no longer stands");
+    }
+
+    [Fact]
+    public async Task AStaleRefusal_DoesNotOfferACommandThatDoesntExist()
+    {
+        // Red if it still says "end it by hand later": no command ends a fact by hand (Claude 3).
+        var (store, _, _, fact, draft) = await DraftedAsync();
+        await SqlAsync("UPDATE Facts SET EndedUtc = '2026-11-01 00:00:00.000+00:00' WHERE Id = @f", new { f = fact.Id });
+        var refused = await RefusedAsync(() => store.DecideEndDraftAsync(draft.Id, approve: true, drop: false, "ended"));
+        Assert.DoesNotContain("by hand", refused);
+        Assert.Contains("`concept reject`", refused);
+    }
+
+    [Fact]
+    public async Task AnEndedFactsSourceLines_ReadAsKeptHistory_AndReopenSaysItStaysEnded()
+    {
+        // Red if an ended fact's lines read as current ("source closed:") though a source has since reopened, or if
+        // reopening the source doesn't say the fact stays ended (Claude 3; Arden #6402: the end was a decision).
+        var (store, a, _, fact) = await EndedAsync();
+
+        await store.ReopenAsync(a, "PR 99 was reverted");
+        var note = await store.StaysEndedNoteAsync(a);
+
+        Assert.Contains($"Fact #{fact.Id} ended on this close and stays ended", note);
+        var history = await store.ConceptShowAsync("Glider", history: true);
+        Assert.DoesNotContain("source closed:", history);
+        Assert.Contains($"at its end: #{a}: PR 99 merged as abcdef1", history);
+        Assert.Null(await store.StaysEndedNoteAsync(await Add(store, "unrelated")));
     }
 
     [Fact]

@@ -9,6 +9,42 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-11-30 — close PR B follow-up: what can be done to an ended fact; test temp files
+
+From Claude's review of #98 (items 2 and 3, and two nits) and Arden's calls on them (#6402, room
+1576577936901931050).
+
+- **Supersede of an ended fact refuses.** It isn't current, and replacing it would make its history read both as
+  replaced and as ended: "add the new fact on its own". Accepting a proposal made to supersede a fact that has ended
+  since accepts the proposal but leaves the ended fact unreplaced.
+- **Reject of an ended fact is allowed.** "Ended" says it stopped being true, "rejected" that it never was (Claude's
+  pushback); a wrong extractor fact that was accepted and later ended still needs the second mark. Both stay on the
+  fact's history line; current queries skip it either way.
+- **Approving the end of a proposal refuses** (Ember's review of #100). A fact still `proposed` can get an end draft
+  when its sources close, but approving it would record that it stopped being true without the self ever accepting
+  that it was. Approval now writes nothing, leaves the draft pending, and says to `concept accept` (then approve the
+  same draft) or `concept reject` (which drops it). `concept show` says the same under a proposal's pending draft.
+  The test fixtures accept their facts first: Glider's unconfirmed kind had made every fixture fact a proposal.
+- **A fact that stops standing takes its pending end draft with it.** Reject and supersede drop the fact's pending
+  draft in the same transaction, so `concept end-drafts` no longer carries a dead draft until someone tries it.
+  Approval's check 1 still refuses a rejected or superseded fact; both halves are now pinned.
+- **An ended fact stays ended when a source reopens.** The end was the self's decision, not a derived mark. `reopen`
+  now says so ("Fact #N ended on this close and stays ended"), and an ended fact's source lines in
+  `concept show --history` read as kept history (`at its end: #id: reason`) rather than as current closes. To record
+  it again, add it again (a re-add makes a new fact since d0ea777).
+- **The stale refusal stops offering "end it by hand".** No command does that; it now points at `concept reject` for a
+  fact that was never true.
+- **Noted, not changed:** history shows a rejection's status, not its reason, for any rejected fact; that predates
+  this.
+- **`TestDatabase.Cleanup` leaked into the shared /tmp.** Tests that open a raw `Foreign Keys=False` connection got a
+  pool Cleanup never cleared, so those connections stayed open with their `-wal`/`-shm`. On 11-29 ~2.9 GB of them
+  filled the /tmp tmpfs everyone on home shares and broke test runs. Cleanup now clears that pool too and deletes
+  the sidecars. A full `Persistence.Tests` run on 62e31cc left 76 files (~60 MB); now none.
+- **Tests:** 13 new in `EndDraftTests`, 1 in `EndDraftCliTests`, 1 in `TestDatabaseTests`. 14 hand mutations: 13 red,
+  1 equivalent through commands (the stays-ended query without its `approved` filter: a basis is always every source,
+  and an ended fact has one approved draft). The 2 on the proposed-fact refusal (its check never matching; dropping
+  the draft and committing instead of rolling back) each turned 3 tests red.
+
 ## 2026-11-28 — close PR B: concept facts whose sources are all closed
 
 Built to docs/design/close-build-plan.md B1 to B4, after PR A had been live on my store a day with real closes
@@ -37,8 +73,10 @@ Built to docs/design/close-build-plan.md B1 to B4, after PR A had been live on m
   without `!Ended`, Claude).
 - **Not backfilled.** Closes made before this build drafted nothing, so a fact whose sources closed earlier shows the
   flag and says so ("closed before end drafts existed"). On my store that's one fact (#85, PR #78's "not merged yet").
-- **Tests:** 19 in `EndDraftTests`, 1 in `EndDraftCliTests`. Of 22 mutations, 21 go red. The survivor is equivalent:
-  `SharedEnding`'s "every source has an ended-by" clause, which the single-distinct-value check already implies.
+- **Tests:** 21 in `EndDraftTests` (19 at first review, plus the two review fixes), 1 in `EndDraftCliTests`. Of 22
+  mutations at 1539178, 21 go red; the script wasn't rerun after the review fixes, which each have a mutation of their
+  own. The survivor is equivalent: `SharedEnding`'s "every source has an ended-by" clause, which the
+  single-distinct-value check already implies.
 
 ## 2026-11-26 — close: marking a recorded state no longer true (PR A of the close build)
 - **Why:** most stale records are a present state ("PR waits on X") still standing after X happened. Supersede needs a

@@ -555,6 +555,10 @@ static async Task<int> Run(CommandLine line, FragmentStore store)
             else
             {
                 Console.WriteLine(await store.ShowAsync(opened.Id));
+                if (await store.StaysEndedNoteAsync(opened.Id) is { } staysEnded)
+                {
+                    Console.WriteLine(staysEnded);
+                }
             }
 
             break;
