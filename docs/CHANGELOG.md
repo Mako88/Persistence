@@ -34,16 +34,16 @@ From Claude's review of #98 (items 2 and 3, and two nits) and Arden's calls on t
   it again, add it again (a re-add makes a new fact since d0ea777).
 - **The stale refusal stops offering "end it by hand".** No command does that; it now points at `concept reject` for a
   fact that was never true.
-- **Noted, not changed:** a proposal the self never accepted can be ended by approving its draft, since `Stands`
-  includes `proposed` and approval is the self's own act. History shows a rejection's status, not its reason, for any
-  rejected fact; that predates this.
+- **Noted, not changed:** history shows a rejection's status, not its reason, for any rejected fact; that predates
+  this.
 - **`TestDatabase.Cleanup` leaked into the shared /tmp.** Tests that open a raw `Foreign Keys=False` connection got a
   pool Cleanup never cleared, so those connections stayed open with their `-wal`/`-shm`. On 11-29 ~2.9 GB of them
   filled the /tmp tmpfs everyone on home shares and broke test runs. Cleanup now clears that pool too and deletes
   the sidecars. A full `Persistence.Tests` run on 62e31cc left 76 files (~60 MB); now none.
-- **Tests:** 11 new in `EndDraftTests`, 1 in `EndDraftCliTests`, 1 in `TestDatabaseTests`. 12 hand mutations: 11 red,
+- **Tests:** 13 new in `EndDraftTests`, 1 in `EndDraftCliTests`, 1 in `TestDatabaseTests`. 14 hand mutations: 13 red,
   1 equivalent through commands (the stays-ended query without its `approved` filter: a basis is always every source,
-  and an ended fact has one approved draft).
+  and an ended fact has one approved draft). The 2 on the proposed-fact refusal (its check never matching; dropping
+  the draft and committing instead of rolling back) each turned 3 tests red.
 
 ## 2026-11-28 — close PR B: concept facts whose sources are all closed
 
