@@ -40,6 +40,9 @@ public sealed class EndDraftCliTests : IDisposable
         await Exits(1, "--reason", "concept", "end-draft", "1", "--approve");
         await Exits(1, "not a draft id", "concept", "end-draft", "x", "--approve", "--reason", "why");
         await Exits(2, "no end draft #9", "concept", "end-draft", "9", "--approve", "--reason", "why");
+        // Glider's kind is unconfirmed, so fact #1 is a proposal: approval refuses until the self accepts it (Ember on #100).
+        await Exits(2, "still a proposal", "concept", "end-draft", "1", "--approve", "--reason", "the wait ended");
+        await OkAsync("concept", "accept", "1");
 
         Assert.Contains("Fact #1 ended", await OkAsync("concept", "end-draft", "1", "--approve", "--reason", "the wait ended"));
         await Exits(2, "not pending", "concept", "end-draft", "1", "--drop", "--reason", "too late");
@@ -52,6 +55,7 @@ public sealed class EndDraftCliTests : IDisposable
         // Mutation: drop the stays-ended line after `reopen` → red.
         await OkAsync("add", "Personal", "--content", "PR 99 waits on review.", "--state");
         await OkAsync("concept", "add", "Glider", "--fact", "waits on PR 99", "--source", "1", "--kind", "thing");
+        await OkAsync("concept", "accept", "1");
         await OkAsync("close", "1", "--ended-by", "commit:Persistence@abcdef1", "--reason", "PR 99 merged");
         await OkAsync("concept", "end-draft", "1", "--approve", "--reason", "the wait ended");
         Assert.Contains("Fact #1 ended on this close and stays ended", await OkAsync("reopen", "1", "--reason", "reverted"));

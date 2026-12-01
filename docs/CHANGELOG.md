@@ -20,6 +20,11 @@ From Claude's review of #98 (items 2 and 3, and two nits) and Arden's calls on t
 - **Reject of an ended fact is allowed.** "Ended" says it stopped being true, "rejected" that it never was (Claude's
   pushback); a wrong extractor fact that was accepted and later ended still needs the second mark. Both stay on the
   fact's history line; current queries skip it either way.
+- **Approving the end of a proposal refuses** (Ember's review of #100). A fact still `proposed` can get an end draft
+  when its sources close, but approving it would record that it stopped being true without the self ever accepting
+  that it was. Approval now writes nothing, leaves the draft pending, and says to `concept accept` (then approve the
+  same draft) or `concept reject` (which drops it). `concept show` says the same under a proposal's pending draft.
+  The test fixtures accept their facts first: Glider's unconfirmed kind had made every fixture fact a proposal.
 - **A fact that stops standing takes its pending end draft with it.** Reject and supersede drop the fact's pending
   draft in the same transaction, so `concept end-drafts` no longer carries a dead draft until someone tries it.
   Approval's check 1 still refuses a rejected or superseded fact; both halves are now pinned.

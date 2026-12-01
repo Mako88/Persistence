@@ -56,6 +56,12 @@ internal sealed partial class FragmentStore
 
         if (drafts.FirstOrDefault(d => d.Status == "pending") is { } pending)
         {
+            if (f.Status == "proposed")
+            {
+                sb.Append($"\n    end draft #{pending.Id} pending, but fact #{f.Id} is still a proposal: `concept accept {f.Id}` or `concept reject {f.Id} --reason <why>` first.");
+                return sb.ToString();
+            }
+
             sb.Append($"\n    end draft #{pending.Id} pending: `concept end-draft {pending.Id} --approve --reason <why>` ends it; `--drop --reason <why>` keeps it standing.");
         }
         else
@@ -71,6 +77,12 @@ internal sealed partial class FragmentStore
 
         return sb.ToString();
     }
+
+    /// <summary>Why approval refuses an end on a fact the self never accepted (Ember on #100): the draft stays pending.</summary>
+    private static string ProposedEnd(long factId, long draftId) =>
+        $"Fact #{factId} is still a proposal, so its end isn't approved: ending it would record that it stopped being true "
+        + $"without the self ever accepting that it was. Accept it first (`concept accept {factId}`), then approve end draft #{draftId} again; "
+        + $"or, if it was never true, `concept reject {factId} --reason <why>` (that drops the draft). Nothing changed: the fact and draft #{draftId} are as they were.";
 
     /// <summary>The pending drafts, each with its fact and the sources' reasons. Readable in a sleep pass.</summary>
     public async Task<string> EndDraftsAsync()
@@ -152,10 +164,16 @@ internal sealed partial class FragmentStore
                 : throw new RefusedException($"End draft #{id} is no longer pending.");
         }
 
-        if (await concepts.ApproveEndDraftAsync(id, reason.Trim()) is { } stale)
+        var approval = await concepts.ApproveEndDraftAsync(id, reason.Trim());
+        if (approval.Stale is { } stale)
         {
             throw new RefusedException($"End draft #{id} is stale ({stale}), so it was dropped and fact #{draft.FactId} is unchanged. "
                 + "A fresh draft comes with the next close that closes its last source; if it was never true, `concept reject` it.");
+        }
+
+        if (approval.FactProposed)
+        {
+            throw new RefusedException(ProposedEnd(draft.FactId, id));
         }
 
         var fact = (await concepts.GetFactAsync(draft.FactId))!;
