@@ -9,6 +9,23 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-01 — end drafts on a proposal: nothing offers approval; the check order is pinned
+
+Claude's optional items from the review of #100 (/srv/shared/claude-prs/pr100-claude-b8528a0.md).
+
+- **Nothing offers `--approve` for a proposal's draft.** `close` and `concept end-drafts` printed the approve command
+  even when the fact was still `proposed`, where approval only refuses. One line now says what can be done with a
+  draft: for a proposal, `concept accept` (then approve the same draft) or `concept reject`; once accepted, approve or
+  drop. `close`, `end-drafts` (a `next:` line under each draft; the header no longer lists the command) and
+  `concept show` all use it.
+- **Stale before proposed is pinned.** Approval checks a draft for staleness before it checks whether the fact is a
+  proposal, so a stale draft on a proposal is dropped rather than kept pending for after acceptance. Moving the checks
+  passed every test; `Stale_OnAProposal_IsDroppedAsStale_NotRefusedAsAProposal` now goes red.
+- **`EndDraftApproval.Approved` removed;** nothing read it.
+- **Tests:** 2 new in `EndDraftTests`, 2 assertions added to the `EndDraftCliTests` close case. 3 hand mutations, all
+  red: the proposed check moved before the stale check; the next step always offering approval; `end-drafts` without
+  its `next:` line.
+
 ## 2026-11-30 — close PR B follow-up: what can be done to an ended fact; test temp files
 
 From Claude's review of #98 (items 2 and 3, and two nits) and Arden's calls on them (#6402, room

@@ -56,13 +56,9 @@ internal sealed partial class FragmentStore
 
         if (drafts.FirstOrDefault(d => d.Status == "pending") is { } pending)
         {
-            if (f.Status == "proposed")
-            {
-                sb.Append($"\n    end draft #{pending.Id} pending, but fact #{f.Id} is still a proposal: `concept accept {f.Id}` or `concept reject {f.Id} --reason <why>` first.");
-                return sb.ToString();
-            }
-
-            sb.Append($"\n    end draft #{pending.Id} pending: `concept end-draft {pending.Id} --approve --reason <why>` ends it; `--drop --reason <why>` keeps it standing.");
+            sb.Append(f.Status == "proposed"
+                ? $"\n    end draft #{pending.Id} pending, but fact #{f.Id} is still a proposal: {NextStep(f, pending.Id)}"
+                : $"\n    end draft #{pending.Id} pending: {NextStep(f, pending.Id)}");
         }
         else
         {
@@ -76,6 +72,28 @@ internal sealed partial class FragmentStore
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// What the self can do with a pending draft. A proposal is accepted or rejected first, so nothing offers
+    /// <c>--approve</c> for one (Claude's review of #100): approval would only refuse.
+    /// </summary>
+    internal static string NextStep(FactRow f, long draftId) => f.Status == "proposed"
+        ? $"`concept accept {f.Id}` (then approve end draft #{draftId}) or `concept reject {f.Id} --reason <why>` first."
+        : $"`concept end-draft {draftId} --approve --reason <why>` ends it; `--drop --reason <why>` keeps it standing.";
+
+    /// <summary>What a close just drafted: one line per pending draft resting on <paramref name="fragmentId"/>.</summary>
+    public async Task<IReadOnlyList<string>> DraftedLinesAsync(long fragmentId)
+    {
+        var lines = new List<string>();
+        foreach (var draft in await EndDraftsRestingOnAsync(fragmentId))
+        {
+            var fact = (await concepts.GetFactAsync(draft.FactId))!;
+            lines.Add($"Drafted the end of fact #{draft.FactId} (end draft #{draft.Id}): every source is now closed under {draft.EndedBy}. "
+                + (fact.Status == "proposed" ? $"Fact #{fact.Id} is still a proposal: " : "") + NextStep(fact, draft.Id));
+        }
+
+        return lines;
     }
 
     /// <summary>Why approval refuses an end on a fact the self never accepted (Ember on #100): the draft stays pending.</summary>
@@ -93,7 +111,7 @@ internal sealed partial class FragmentStore
             return "No end drafts pending.";
         }
 
-        var sb = new StringBuilder($"{pending.Count} end draft{(pending.Count == 1 ? "" : "s")} pending (`concept end-draft <id> --approve|--drop --reason <why>`):");
+        var sb = new StringBuilder($"{pending.Count} end draft{(pending.Count == 1 ? "" : "s")} pending, each with what can be done with it:");
         foreach (var d in pending)
         {
             var fact = await concepts.GetFactAsync(d.FactId);
@@ -102,6 +120,11 @@ internal sealed partial class FragmentStore
             foreach (var reason in d.Reasons.Split('\n'))
             {
                 sb.Append($"\n    source closed: {Cut(OneLine(reason), 200)}");
+            }
+
+            if (fact is not null)
+            {
+                sb.Append($"\n    next: {(fact.Status == "proposed" ? $"fact #{fact.Id} is still a proposal: " : "")}{NextStep(fact, d.Id)}");
             }
         }
 
