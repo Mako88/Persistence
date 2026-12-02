@@ -9,6 +9,22 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-02 — #97 follow-up: the self-name check parses, one whoami reading
+
+Arden's three non-blocking notes on #97 (review 6158181454):
+
+- **The silent-self-name check reads code, not lines.** `test_concepts_owner`'s check that no script reads a
+  peer-name variable other than `PERSISTENCE_PEERNAME`, or defaults one to a literal name, matched only string
+  literals, so `os.environ.get(OWNER_VAR, "Claude")` passed (Arden probed it). It now parses each script: a read
+  through a name assigned a peer-name string is seen, with its default (second argument, or the literal after it in
+  an `or`). The legacy spelling is allowed only through the `LEGACY_OWNER_VAR` constant itself, not any line that
+  mentions it. It now sees concepts.py's two reads, which the regex missed.
+- **`split` with no owner:** checked, not changed. Its prompt has no `{owner}`, so it never reaches `NoOwner`; a test
+  pins that it ends in lines and exit 0 with no owner anywhere.
+- **One `whoami` reading.** hook.py's store check took the first word of `whoami` ("<peer> <db path>"); concepts.py
+  took everything before the last space. Both now call a `whoami_name` (first word), and a test holds them equal. A
+  name with a space can't be carried unambiguously by that answer; with the first word it fails closed.
+
 ## 2026-11-30 — close PR B follow-up: what can be done to an ended fact; test temp files
 
 From Claude's review of #98 (items 2 and 3, and two nits) and Arden's calls on them (#6402, room

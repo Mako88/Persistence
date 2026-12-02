@@ -4,6 +4,7 @@ The owner is PERSISTENCE_PEERNAME (the name every store unit and the hook alread
 misspelling is read only as a warned fallback, so Arden's workaround keeps working; with no name, or two that disagree,
 it refuses and moves no floor. And no script may read a peer-name variable other than the canonical one, or default it
 to a literal name: a silent self-name default is the mistake class."""
+import ast
 import io
 import json
 import os
@@ -101,20 +102,52 @@ class Owner(unittest.TestCase):
         self.assertNotIn(("whoami",), store.calls)
 
 
-# A read of a peer-name variable: PERSISTENCE_PEERNAME, PERSISTENCE_PEER_NAME, or any other spelling of it.
-READ = re.compile(r"""(?:environ\.get|getenv|environ\[)\s*\(?\s*["'](PERSISTENCE_PEER_?NAMES?|PERSISTENCE_\w*PEER\w*NAME\w*)["']""")
-# ... and what a missing one becomes: a second argument, or `or "<literal>"` right after the read.
-DEFAULT = re.compile(r"""(?:,\s*["']([^"']*)["']\s*\)|\)\s*or\s*["']([^"']*)["'])""")
+# A peer-name variable: PERSISTENCE_PEERNAME, PERSISTENCE_PEER_NAME, or any other spelling of it.
+PEER_VAR = re.compile(r"PERSISTENCE_PEER_?NAMES?|PERSISTENCE_\w*PEER\w*NAME\w*")
 NOT_A_NAME = {"me", ""}   # 'me (the heartbeat)': a pronoun, not a guess at who the self is
 
 
 def scan(text):
-    """Every read of a peer-name variable in `text`: (line number, variable, via, default or None). `via` is the
-    constant the read went through, or None for a string literal."""
-    for n, line in enumerate(text.splitlines(), 1):
-        for m in READ.finditer(line):
-            d = DEFAULT.match(line, m.end())
-            yield n, m.group(1), ("LEGACY_OWNER_VAR" if "LEGACY_OWNER_VAR" in line else None), (d and (d.group(1) or d.group(2) or ""))
+    """Every read of a peer-name variable in `text`, parsed, not pattern-matched: (line, variable, via, default or None).
+    A read is environ.get(x), getenv(x) or environ[x]; x is a string literal, or a name assigned one anywhere in the
+    file (`via` is that name; None for a literal). A regex saw only literals, so `environ.get(OWNER_VAR, "Claude")`
+    passed (Arden's probe on #97). The default is the read's second argument, or the literal after it in an `or`."""
+    tree = ast.parse(text)
+    consts = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    consts[t.id] = node.value.value
+    after = {}   # a read's id -> the literal right after it in an `or`
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            for x, y in zip(node.values, node.values[1:]):
+                if isinstance(y, ast.Constant) and isinstance(y.value, str):
+                    after[id(x)] = y.value
+
+    def tail(f):
+        return f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and (tail(node.func) == "getenv" or
+                                           (tail(node.func) == "get" and isinstance(node.func, ast.Attribute) and tail(node.func.value) == "environ")):
+            key, default = (node.args[0] if node.args else None), (node.args[1] if len(node.args) > 1 else None)
+        elif isinstance(node, ast.Subscript) and tail(node.value) == "environ":
+            key, default = node.slice, None
+        else:
+            continue
+        if isinstance(key, ast.Constant) and isinstance(key.value, str):
+            var, via = key.value, None
+        elif isinstance(key, ast.Name) and key.id in consts:
+            var, via = consts[key.id], key.id
+        else:
+            continue
+        if not PEER_VAR.fullmatch(var):
+            continue
+        d = default.value if isinstance(default, ast.Constant) and isinstance(default.value, str) else after.get(id(node))
+        found.append((node.lineno, node.col_offset, var, via, d))
+    return [(n, var, via, d) for n, _, var, via, d in sorted(found, key=lambda r: r[:2])]
 
 
 class NoSilentSelfName(unittest.TestCase):
