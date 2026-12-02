@@ -108,6 +108,15 @@ DEFAULT = re.compile(r"""(?:,\s*["']([^"']*)["']\s*\)|\)\s*or\s*["']([^"']*)["']
 NOT_A_NAME = {"me", ""}   # 'me (the heartbeat)': a pronoun, not a guess at who the self is
 
 
+def scan(text):
+    """Every read of a peer-name variable in `text`: (line number, variable, via, default or None). `via` is the
+    constant the read went through, or None for a string literal."""
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in READ.finditer(line):
+            d = DEFAULT.match(line, m.end())
+            yield n, m.group(1), ("LEGACY_OWNER_VAR" if "LEGACY_OWNER_VAR" in line else None), (d and (d.group(1) or d.group(2) or ""))
+
+
 class NoSilentSelfName(unittest.TestCase):
     """Fails the build on the mistake class, not just this instance."""
 
@@ -115,28 +124,74 @@ class NoSilentSelfName(unittest.TestCase):
         for path in sorted(SCRIPTS.rglob("*.py")):
             if "tests" in path.parts or "__pycache__" in path.parts:
                 continue
-            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                for m in READ.finditer(line):
-                    yield path.relative_to(SCRIPTS), n, line, m
+            for n, var, via, default in scan(path.read_text(encoding="utf-8")):
+                yield path.relative_to(SCRIPTS), n, var, via, default
 
     def test_only_the_canonical_variable_is_read(self):
-        stray = [f"{p}:{n}: {m.group(1)}" for p, n, line, m in self.reads()
-                 if m.group(1) != "PERSISTENCE_PEERNAME" and not (m.group(1) == "PERSISTENCE_PEER_NAME" and "LEGACY_OWNER_VAR" in line)]
+        stray = [f"{p}:{n}: {var}" for p, n, var, via, default in self.reads()
+                 if var != "PERSISTENCE_PEERNAME" and not (var == "PERSISTENCE_PEER_NAME" and via == "LEGACY_OWNER_VAR")]
         self.assertEqual([], stray)
 
     def test_no_read_defaults_to_a_literal_name(self):
-        guessed = []
-        for p, n, line, m in self.reads():
-            d = DEFAULT.match(line, m.end())
-            if d and (d.group(1) or d.group(2) or "") not in NOT_A_NAME:
-                guessed.append(f"{p}:{n}: defaults to {d.group(1) or d.group(2)!r}")
+        guessed = [f"{p}:{n}: defaults to {default!r}" for p, n, var, via, default in self.reads()
+                   if default is not None and default not in NOT_A_NAME]
         self.assertEqual([], guessed)
 
     def test_the_check_sees_the_old_bug(self):
-        line = 'self.owner = owner or os.environ.get("PERSISTENCE_PEER_NAME") or "Claude"'
-        m = READ.search(line)
-        self.assertEqual("PERSISTENCE_PEER_NAME", m.group(1))
-        self.assertEqual("Claude", DEFAULT.match(line, m.end()).group(2))
+        got = list(scan('self.owner = owner or os.environ.get("PERSISTENCE_PEER_NAME") or "Claude"'))
+        self.assertEqual([(1, "PERSISTENCE_PEER_NAME", None, "Claude")], got)
+
+    def test_the_check_sees_a_read_through_a_constant(self):
+        """Arden's probe on #97 (review 6158181454): a read through OWNER_VAR wasn't seen, so its default wasn't either."""
+        src = 'OWNER_VAR = "PERSISTENCE_PEER_NAME"\nname = os.environ.get(OWNER_VAR, "Claude")\n'
+        self.assertEqual([(2, "PERSISTENCE_PEER_NAME", "OWNER_VAR", "Claude")], list(scan(src)))
+
+    def test_the_check_sees_an_or_default_through_a_constant(self):
+        src = 'V = "PERSISTENCE_PEERNAME"\nname = os.getenv(V) or "Claude"\nalso = os.environ[V]\n'
+        self.assertEqual([(2, "PERSISTENCE_PEERNAME", "V", "Claude"), (3, "PERSISTENCE_PEERNAME", "V", None)], list(scan(src)))
+
+    def test_a_constant_named_like_the_legacy_one_does_not_launder_another_spelling(self):
+        """Only the legacy constant holding the legacy spelling is allowed, not any line that mentions its name."""
+        src = 'LEGACY_OWNER_VAR = "PERSISTENCE_PEER_NAME"\nX = "PERSISTENCE_PEERNAMES"\nn = os.environ.get(X)  # LEGACY_OWNER_VAR\n'
+        self.assertEqual([(3, "PERSISTENCE_PEERNAMES", "X", None)], list(scan(src)))
+
+
+class SplitWithNoOwner(unittest.TestCase):
+    """Arden's second note on #97, by reading: would `split` end in a NoOwner traceback? It doesn't read the owner (its
+    prompt has no {owner}), so with no owner anywhere it still runs. This pins that: if split ever asks for the owner,
+    it has to say 'refused', not raise."""
+
+    def test_split_with_no_owner_ends_in_lines_not_a_traceback(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "concepts").mkdir()
+        (Path(tmp.name) / "concepts" / "ambiguous.json").write_text(json.dumps({"Ember": [{"name": "A"}, {"name": "B"}]}))
+
+        def store(*args, stdin=None, **kw):
+            if args[:2] == ("concept", "touched"):
+                return json.dumps([{"name": "Ember", "facts": [{"id": 1, "subject": "Ember", "object": None, "text": "t", "sources": []}]}])
+            return ""
+        out = io.StringIO()
+        with env(), mock.patch.object(concepts, "call_haiku", lambda p: "{\"referent\": \"unsure\"}"), \
+                mock.patch("sys.stdout", out):
+            code = concepts.main(["split", "Ember"], tmp.name, store)
+        self.assertEqual(0, code)
+        self.assertIn("#1: left on Ember", out.getvalue())
+
+
+class WhoamiParse(unittest.TestCase):
+    """The store prints `whoami` as "<peer> <db path>". hook.py's store check and concepts.py's owner must read the
+    same name from it (Arden's third note on #97): they parsed it two ways, which differ once a name has a space."""
+
+    SAID = ["Arden /home/arden/store/arden.db", "Claude /var/lib/persistence/claude.db\n", "Ember Test /home/e/e.db",
+            "Claude /my dir/claude.db", "Claude", "", "  "]
+
+    def test_concepts_and_hook_read_the_same_name(self):
+        import hook
+        self.assertEqual([hook.whoami_name(s) for s in self.SAID], [concepts.whoami_name(s) for s in self.SAID])
+
+    def test_the_name_is_the_first_word(self):
+        self.assertEqual(["Arden", "Claude", "Ember", "Claude", "Claude", "", ""], [concepts.whoami_name(s) for s in self.SAID])
 
 
 if __name__ == "__main__":
