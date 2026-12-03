@@ -79,7 +79,8 @@ const string Usage = """
                                             notes; reports what links, what is already correct and every skip
                                             with why. Without --apply nothing is written
       forget <id> [--reason <text>]         soft-delete, hidden everywhere; unforget <id> brings it back
-      show <id>
+      show <id> [--history]                 with its line of views, the model that wrote it, and earlier text an edit replaced
+                                            (the last 3; --history all)
       list [--type <type>] [--tag <a/b>] [--archived] [--limit 50] [--after <id>]  --after: newer ids only, oldest first
       search <words...> [--limit 20]        full text, conversation included
       recall <words...> [--text <text|->] [--limit 3] [--exclude <id,id>]... [--snippet 300] [--project <name>]
@@ -217,6 +218,7 @@ try
     store.AmbientProject = () => Projects.Of(Environment.CurrentDirectory);
     store.AmbientSession = Environment.GetEnvironmentVariable("PERSISTENCE_SESSION") is { Length: > 0 } s ? s
         : Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ID") is { Length: > 0 } c ? c : null;
+    store.AmbientModel = Environment.GetEnvironmentVariable("PERSISTENCE_MODEL") is { Length: > 0 } m ? m : null;
     return await Run(line, store);
 }
 catch (UsageException e)
@@ -235,6 +237,7 @@ catch (RefusedException e)
 static async Task<int> Run(CommandLine line, FragmentStore store)
 {
     store.Session = line.Get("session") is { Length: > 0 } named ? named : store.AmbientSession;
+    store.Model = line.Get("model") is { Length: > 0 } model ? model : store.AmbientModel;
     store.Ended = line.GetAll("ended").Select(e => e.Split('|', 2))
         .Select(p => p.Length == 2 && DateTimeOffset.TryParse(p[1], System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? (p[0], at)
@@ -586,7 +589,7 @@ static async Task<int> Run(CommandLine line, FragmentStore store)
             }
             else
             {
-                Console.WriteLine(await store.ShowAsync(line.Id()));
+                Console.WriteLine(await store.ShowAsync(line.Id(), line.Has("history")));
             }
 
             break;
@@ -725,6 +728,8 @@ static void Print(CommandLine line, IReadOnlyList<ContextFragmentEntity> found, 
             endedBy = f.EndedBy,
             isState = f.IsState,
             splitFrom = f.SplitFromId,
+            model = f.ModelId,
+            touchedModel = f.TouchedModelId,
             session = f.SessionId,
             notes = f.Notes,
             tags = f.Tags.Select(t => t.Name),

@@ -103,6 +103,15 @@ public record ContextFragmentEntity : BaseEntity
     /// </summary>
     public long? SplitFromId { get; set; }
 
+    /// <summary>
+    /// The model that wrote this fragment ("claude-opus-5-5"), stamped when it is written from the caller's
+    /// <c>--model</c>; null before migration 025 and for a caller that does not say. Set once: an edit keeps it.
+    /// </summary>
+    public string? ModelId { get; set; }
+
+    /// <summary>The model that last added to or edited this fragment, as <c>TouchedSessionId</c> is the session; null when it did not say.</summary>
+    public string? TouchedModelId { get; set; }
+
     public required float Importance { get; set; }
 
     public required float Confidence { get; set; }
