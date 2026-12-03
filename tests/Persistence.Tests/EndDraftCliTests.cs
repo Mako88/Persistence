@@ -34,7 +34,11 @@ public sealed class EndDraftCliTests : IDisposable
         await OkAsync("concept", "add", "Glider", "--fact", "waits on PR 99", "--source", "1", "--kind", "thing");
         var closed = await OkAsync("close", "1", "--ended-by", "commit:Persistence@abcdef1", "--reason", "PR 99 merged");
         Assert.Contains("Drafted the end of fact #1 (end draft #1)", closed);
-        Assert.Contains("end draft #1", await OkAsync("concept", "end-drafts"));
+        var listed = await OkAsync("concept", "end-drafts");
+        Assert.Contains("end draft #1", listed);
+        // Fact #1 is a proposal, so neither offers approval (Claude's review of #100).
+        Assert.DoesNotContain("--approve", closed);
+        Assert.DoesNotContain("--approve", listed);
 
         await Exits(1, "exactly one of --approve or --drop", "concept", "end-draft", "1", "--reason", "why");
         await Exits(1, "--reason", "concept", "end-draft", "1", "--approve");

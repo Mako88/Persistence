@@ -292,6 +292,33 @@ public sealed class EndDraftTests : IDisposable
     }
 
     [Fact]
+    public async Task APendingDraftOnAProposal_IsNeverOfferedApproval_OnceAcceptedItIs()
+    {
+        // Red if close, end-drafts or show offer `--approve` for a proposal's draft (it would only refuse; Claude's
+        // review of #100), or stop offering it once the fact is accepted.
+        var store = await OpenAsync();
+        var a = await Add(store, "PR 99 waits on Ember's review.", state: true);
+        var fact = await Proposal(store, "waits on PR 99", a);
+        await store.CloseAsync(a, RefA, "PR 99 merged as abcdef1");
+        var draft = (await DraftsAsync(fact.Id)).Single();
+        var accept = $"`concept accept {fact.Id}` (then approve end draft #{draft.Id})";
+
+        string[] Said(IReadOnlyList<string> drafted, string listed, string shown) => [string.Join("\n", drafted), listed, shown];
+        foreach (var said in Said(await store.DraftedLinesAsync(a), await store.EndDraftsAsync(), await store.ConceptShowAsync("Glider", history: false)))
+        {
+            Assert.DoesNotContain("--approve", said);
+            Assert.Contains(accept, said);
+        }
+
+        await store.AcceptFactAsync(fact.Id, "it did wait on PR 99");
+        foreach (var said in Said(await store.DraftedLinesAsync(a), await store.EndDraftsAsync(), await store.ConceptShowAsync("Glider", history: false)))
+        {
+            Assert.Contains($"`concept end-draft {draft.Id} --approve --reason <why>`", said);
+            Assert.DoesNotContain(accept, said);
+        }
+    }
+
+    [Fact]
     public async Task Approve_AfterAcceptingTheProposal_EndsTheFact_WithTheSameDraft()
     {
         // Red if the refusal consumed the draft, or acceptance invalidates it (it changes no source or close).
@@ -598,6 +625,19 @@ public sealed class EndDraftTests : IDisposable
         var d = (await DraftsAsync(fact.Id)).Single();
         Assert.Equal("dropped", d.Status);
         Assert.Contains($"fact #{fact.Id} superseded by #{next.Id}", d.Resolution);
+    }
+
+    [Fact]
+    public async Task Stale_OnAProposal_IsDroppedAsStale_NotRefusedAsAProposal()
+    {
+        // Red if the proposed check moves before the stale checks: a stale draft on a proposal would then stay pending,
+        // and accepting the fact would bring back a draft that no longer matches its sources.
+        var (store, fact, draft) = await DraftedProposalAsync();
+        var c = await Add(store, "Another report.");
+        await SqlAsync("DROP TRIGGER FactSources_attach_drops_end_draft");
+        await SqlAsync("INSERT INTO FactSources (FactId, FragmentId) VALUES (@f, @c)", new { f = fact.Id, c });
+        await AssertStaleAsync(store, fact, draft, $"source #{c} was attached");
+        Assert.Equal("proposed", (await FactRowAsync(fact.Id)).Status);
     }
 
     [Fact]
