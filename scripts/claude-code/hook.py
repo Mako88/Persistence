@@ -264,6 +264,12 @@ def served_remote(where, args, stdin, timeout):
     return reply
 
 
+def whoami_name(said):
+    """The peer's name in the store's `whoami` answer, "<peer> <db path>": its first word. concepts.py's owner check
+    reads it the same way (its whoami_name; a test holds the two equal)."""
+    return (said or "").strip().split(" ", 1)[0]
+
+
 def verified(where):
     """Whether the store answering on the port is the one remote.json names ("peer"): another store on the
     same local port would otherwise be read and written as this one. The Synth container published 8095,
@@ -284,7 +290,7 @@ def verified(where):
     code, out, err = reply
     if code != 0 and "No command" in err:
         return True  # a store from before `whoami`: it cannot say, so it is not refused
-    name = out.split(" ", 1)[0].strip() if code == 0 else ""
+    name = whoami_name(out) if code == 0 else ""
     if name != expected:
         print(f"persistence hook: the store on {WHERE} is {out.strip() or 'unknown'}, not {expected}'s; "
               "nothing was read or written. Check what else listens there.", file=sys.stderr)

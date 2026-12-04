@@ -144,6 +144,13 @@ class NoOwner(RuntimeError):
     """Nobody says whose store this is, or two places disagree: extracting would file the self's own actions under a guess."""
 
 
+def whoami_name(said):
+    """The peer's name in the store's `whoami` answer, "<peer> <db path>": its first word, as hook.py's store check reads
+    it (whoami_name there; a test holds the two equal). The answer can't carry a name with a space unambiguously, and
+    every name in use is one word. A name with a space fails closed: it won't match the variable, so extraction refuses."""
+    return (said or "").strip().split(" ", 1)[0]
+
+
 def owner_of(store):
     """Whose store this is: PERSISTENCE_PEERNAME, else the old misspelling with a warning, checked against the store's
     own `whoami` ("Arden /home/arden/store/arden.db"), which answers alone when no variable is set. Never a default:
@@ -157,7 +164,7 @@ def owner_of(store):
         said = (store("whoami") or "").strip()
     except Exception:  # an older store, or one that is down: the variable alone decides
         said = ""
-    stored = said.rsplit(" ", 1)[0].strip() if " " in said else said
+    stored = whoami_name(said)
     if name and stored and name.lower() != stored.lower():
         raise NoOwner(f"{OWNER_VAR} says {name} but the store says it is {stored}'s: not extracting until they agree")
     if not (name or stored):
