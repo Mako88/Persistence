@@ -287,7 +287,7 @@ public sealed class EndDraftTests : IDisposable
         Assert.DoesNotContain("stale", refused);
         Assert.Equal(factBefore, await FactRowAsync(fact.Id));
         Assert.Equal(draft, (await DraftsAsync(fact.Id)).Single());
-        Assert.Contains($"end draft #{draft.Id} pending, but fact #{fact.Id} is still a proposal",
+        Assert.Contains($"end draft #{draft.Id} pending. Fact #{fact.Id} is still a proposal: ",
             await store.ConceptShowAsync("Glider", history: false));
     }
 
@@ -295,7 +295,8 @@ public sealed class EndDraftTests : IDisposable
     public async Task APendingDraftOnAProposal_IsNeverOfferedApproval_OnceAcceptedItIs()
     {
         // Red if close, end-drafts or show offer `--approve` for a proposal's draft (it would only refuse; Claude's
-        // review of #100), or stop offering it once the fact is accepted.
+        // review of #100), or stop offering it once the fact is accepted; or if one of them words the proposal prefix
+        // its own way instead of taking NextStep's (Claude's review of #101).
         var store = await OpenAsync();
         var a = await Add(store, "PR 99 waits on Ember's review.", state: true);
         var fact = await Proposal(store, "waits on PR 99", a);
@@ -307,7 +308,8 @@ public sealed class EndDraftTests : IDisposable
         foreach (var said in Said(await store.DraftedLinesAsync(a), await store.EndDraftsAsync(), await store.ConceptShowAsync("Glider", history: false)))
         {
             Assert.DoesNotContain("--approve", said);
-            Assert.Contains(accept, said);
+            Assert.Contains($"Fact #{fact.Id} is still a proposal: {accept}", said);
+            Assert.Single(said.Split("still a proposal").Skip(1));
         }
 
         await store.AcceptFactAsync(fact.Id, "it did wait on PR 99");
@@ -315,6 +317,7 @@ public sealed class EndDraftTests : IDisposable
         {
             Assert.Contains($"`concept end-draft {draft.Id} --approve --reason <why>`", said);
             Assert.DoesNotContain(accept, said);
+            Assert.DoesNotContain("still a proposal", said);
         }
     }
 
