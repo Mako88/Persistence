@@ -26,10 +26,7 @@ public record FactRow(
 
 /// <summary>What approving an end draft did: ended the fact (both empty), dropped it as <see cref="Stale"/>, or wrote
 /// nothing because the fact is still a proposal.</summary>
-public record EndDraftApproval(string? Stale, bool FactProposed)
-{
-    public bool Approved => Stale is null && !FactProposed;
-}
+public record EndDraftApproval(string? Stale, bool FactProposed);
 
 /// <summary>One source fragment of a fact, with its close (all null while the fragment is open).</summary>
 public record FactSourceCloseRow(long FactId, long FragmentId, string? ClosedUtc, string? EndedBy, string? Reason)

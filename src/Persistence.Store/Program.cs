@@ -539,10 +539,9 @@ static async Task<int> Run(CommandLine line, FragmentStore store)
                 Console.WriteLine($"(Stored as given, not checked: the store holds no repo or room credentials. Check {given} yourself.)");
             }
 
-            foreach (var draft in await store.EndDraftsRestingOnAsync(closed.Id))
+            foreach (var drafted in await store.DraftedLinesAsync(closed.Id))
             {
-                Console.WriteLine($"Drafted the end of fact #{draft.FactId} (end draft #{draft.Id}): every source is now closed under {draft.EndedBy}. "
-                    + $"`concept end-draft {draft.Id} --approve --reason <why>` ends it; `--drop --reason <why>` keeps it standing.");
+                Console.WriteLine(drafted);
             }
 
             break;
