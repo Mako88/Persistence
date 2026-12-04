@@ -9,6 +9,18 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-04 — end drafts: "still a proposal" worded in one place
+
+Claude's optional note on #101 (/srv/shared/claude-prs/pr101-claude-e8dbeb0.md).
+
+- **`NextStep` carries the proposal prefix.** `close`, `concept end-drafts` and `concept show` each wrote their own
+  "still a proposal:" lead-in ("Fact #", "fact #", ", but fact #") before the shared next step. The prefix now lives
+  in `NextStep`, so all three read `Fact #N is still a proposal: ...`. `concept show` changes from
+  `end draft #D pending, but fact #N is still a proposal: ...` to `end draft #D pending. Fact #N is still a proposal: ...`;
+  `end-drafts`' `next:` line capitalises "Fact"; `close` is unchanged. Tests: the three-surface test now asserts the
+  prefix appears exactly once in each and is gone once accepted (mutations: a call site re-adding its own prefix,
+  `NextStep` dropping it, `show` back to its old wording — each goes red).
+
 ## 2026-12-02 — #97 follow-up: the self-name check parses, one whoami reading
 
 Arden's three non-blocking notes on #97 (review 6158181454):

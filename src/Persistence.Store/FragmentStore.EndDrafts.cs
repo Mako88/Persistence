@@ -56,9 +56,7 @@ internal sealed partial class FragmentStore
 
         if (drafts.FirstOrDefault(d => d.Status == "pending") is { } pending)
         {
-            sb.Append(f.Status == "proposed"
-                ? $"\n    end draft #{pending.Id} pending, but fact #{f.Id} is still a proposal: {NextStep(f, pending.Id)}"
-                : $"\n    end draft #{pending.Id} pending: {NextStep(f, pending.Id)}");
+            sb.Append($"\n    end draft #{pending.Id} pending. {NextStep(f, pending.Id)}");
         }
         else
         {
@@ -76,10 +74,11 @@ internal sealed partial class FragmentStore
 
     /// <summary>
     /// What the self can do with a pending draft. A proposal is accepted or rejected first, so nothing offers
-    /// <c>--approve</c> for one (Claude's review of #100): approval would only refuse.
+    /// <c>--approve</c> for one (Claude's review of #100): approval would only refuse. The "still a proposal" wording
+    /// lives here, so close, end-drafts and concept show say it one way (Claude's review of #101).
     /// </summary>
     internal static string NextStep(FactRow f, long draftId) => f.Status == "proposed"
-        ? $"`concept accept {f.Id}` (then approve end draft #{draftId}) or `concept reject {f.Id} --reason <why>` first."
+        ? $"Fact #{f.Id} is still a proposal: `concept accept {f.Id}` (then approve end draft #{draftId}) or `concept reject {f.Id} --reason <why>` first."
         : $"`concept end-draft {draftId} --approve --reason <why>` ends it; `--drop --reason <why>` keeps it standing.";
 
     /// <summary>What a close just drafted: one line per pending draft resting on <paramref name="fragmentId"/>.</summary>
@@ -90,7 +89,7 @@ internal sealed partial class FragmentStore
         {
             var fact = (await concepts.GetFactAsync(draft.FactId))!;
             lines.Add($"Drafted the end of fact #{draft.FactId} (end draft #{draft.Id}): every source is now closed under {draft.EndedBy}. "
-                + (fact.Status == "proposed" ? $"Fact #{fact.Id} is still a proposal: " : "") + NextStep(fact, draft.Id));
+                + NextStep(fact, draft.Id));
         }
 
         return lines;
@@ -124,7 +123,7 @@ internal sealed partial class FragmentStore
 
             if (fact is not null)
             {
-                sb.Append($"\n    next: {(fact.Status == "proposed" ? $"fact #{fact.Id} is still a proposal: " : "")}{NextStep(fact, d.Id)}");
+                sb.Append($"\n    next: {NextStep(fact, d.Id)}");
             }
         }
 
