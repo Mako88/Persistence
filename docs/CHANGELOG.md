@@ -16,7 +16,8 @@ Claude's optional note on #101 (/srv/shared/claude-prs/pr101-claude-e8dbeb0.md).
 - **`NextStep` carries the proposal prefix.** `close`, `concept end-drafts` and `concept show` each wrote their own
   "still a proposal:" lead-in ("Fact #", "fact #", ", but fact #") before the shared next step. The prefix now lives
   in `NextStep`, so all three read `Fact #N is still a proposal: ...`. `concept show` changes from
-  `end draft #D pending, but fact #N is still a proposal: ...` to `end draft #D pending. Fact #N is still a proposal: ...`;
+  `end draft #D pending, but fact #N is still a proposal: ...` to `end draft #D pending. Fact #N is still a proposal: ...`,
+  and for an accepted fact from `end draft #D pending: ...` to `end draft #D pending. ...` (one separator for both);
   `end-drafts`' `next:` line capitalises "Fact"; `close` is unchanged. Tests: the three-surface test now asserts the
   prefix appears exactly once in each and is gone once accepted (mutations: a call site re-adding its own prefix,
   `NextStep` dropping it, `show` back to its old wording — each goes red).
