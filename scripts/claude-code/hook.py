@@ -3350,6 +3350,12 @@ def cli(args):
     if args[:1] == ["send"]:
         return send_command(args[1:])
     args = [unmangled(a) for a in args]
+    if "--ended" not in args:
+        # The sessions the harness saw end, as the core call passes them: without them a session that ended within
+        # the 3-hour window still counts as running, so `pstore note` in a session with no note of its own skipped
+        # that session's note and printed an older one than the core had shown (Arden #1155; 2026-12-06, a 12-03
+        # note against the core's 12-06 one).
+        args += ended_args()
     exe = os.environ.get("PERSISTENCE_STORE_EXE", "persistence-store")
     where = remote()
     if not where:

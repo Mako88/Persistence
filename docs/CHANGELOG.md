@@ -9,6 +9,18 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-06 — `pstore note` reads the note the core loads
+
+Arden's #1155 (2026-11-10), seen again 2026-12-06 (room msg 1579006329702449183).
+
+- **The CLI passes `--ended` as the core call does.** A session with no note of its own reads the latest note of a
+  session that isn't running; "running" is "spoke within 3 h and not in `--ended`". Only `core()` in hook.py passed
+  the hook's `ended.json`, so through `pstore` a session that had just ended still counted as running and its note
+  was skipped: on 12-06 `pstore note` printed a 12-03 note while the core had loaded 8d6489d3's 12-06 05:28Z one.
+  `cli()` now appends `ended_args()` (unless the caller named `--ended`), locally and to a remote store, so every
+  command that reads liveness (`note`, the other-sessions lines) sees what the core saw. Tests:
+  `tests/test_cli_ended.py` (three of four red without the change).
+
 ## 2026-12-04 — end drafts: "still a proposal" worded in one place
 
 Claude's optional note on #101 (/srv/shared/claude-prs/pr101-claude-e8dbeb0.md).
