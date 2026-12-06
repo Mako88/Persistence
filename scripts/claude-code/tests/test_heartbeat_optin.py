@@ -408,7 +408,7 @@ class FakeHost:
     """deploy-remote.sh run against a fake host, with a deploy claim held by this session."""
     TEXT = (REPO / "deploy-remote.sh").read_text()
 
-    def fake_host(self):
+    def fake_host(self, under=None):
         # The script itself, run against fakes: ssh runs its remote command locally with /tmp, /home, /opt/persistence and
         # /etc/systemd/system moved into a scratch dir; sudo drops the root-only chown/chmod; dotnet, scp and sleep are
         # stand-ins. systemctl records every call in systemctl.log and answers list-units from `units` and `show -p
@@ -421,7 +421,7 @@ class FakeHost:
         sys.path.insert(0, str(REPO))
         import claims
         self.user = user = pwd.getpwuid(os.geteuid()).pw_name
-        self.w = w = Path(tempfile.mkdtemp())
+        self.w = w = Path(tempfile.mkdtemp(dir=under))
         self.addCleanup(shutil.rmtree, w)
         bins, self.tmp, self.dest = w / "bin", w / "tmp", w / "home" / user / ".claude" / "persistence"
         self.opt, self.state, self.etc = w / "opt" / "persistence", w / "state", w / "etc" / "systemd" / "system"
@@ -435,8 +435,12 @@ class FakeHost:
             "dotnet": 'while [ "$1" != "-o" ]; do shift; done; mkdir -p "$2"; echo x > "$2/persistence-store"',
             "scp": (f'shift; a=("$@"); d="${{a[-1]#*:}}"; d=${{d//\\/tmp\\//{self.tmp}/}}; unset "a[-1]"; '
                     f'cp "${{a[@]}}" "$d"'),
-            "ssh": (f'c="$2"; c=${{c//\\/tmp\\//{self.tmp}/}}; c=${{c//\\/home\\//{w}/home/}}; '
-                    f'c=${{c//\\/opt\\/persistence\\//{self.opt}/}}; c=${{c//\\/etc\\/systemd\\/system\\//{self.etc}/}}; '
+            # Each prefix becomes a marker first and the markers become paths after, so no rewrite reaches into
+            # another's output: the scratch dir sits under $TMPDIR, which may itself be under /home/ (/tmp/ rewritten
+            # to /home/u/.cache/tmp/..., then /home/ rewritten again, made every deploy's mkdir fail).
+            "ssh": (f'c="$2"; c=${{c//\\/tmp\\//@T@}}; c=${{c//\\/home\\//@H@}}; '
+                    f'c=${{c//\\/opt\\/persistence\\//@O@}}; c=${{c//\\/etc\\/systemd\\/system\\//@E@}}; '
+                    f'c=${{c//@T@/{self.tmp}/}}; c=${{c//@H@/{w}/home/}}; c=${{c//@O@/{self.opt}/}}; c=${{c//@E@/{self.etc}/}}; '
                     f'exec bash -c "$c"'),
             "sudo": ('[ "$1" = -u ] && shift 2 || export SUDO_USER=$(id -un); case "$1" in chown|chmod) exit 0;; '
                      f'readlink) p=${{2#/proc/}}; p=${{p%/exe}}; u=$(cat {w}/pid.$p 2>/dev/null); '
@@ -523,6 +527,17 @@ class DeployRemote(FakeHost, unittest.TestCase):
         self.assertLess(keep, install)
         self.assertIn("previous/", text)
         self.assertIn("install-hooks.sh /home/ $stage", self.TEXT)
+
+    def test_a_scratch_dir_under_home_still_deploys(self):
+        # $TMPDIR under /home/ (as in a session with TMPDIR=~/.cache/tmp) put the scratch dir there, and the fake ssh's
+        # /home/ rewrite then mangled its own /tmp/ rewrite: every FakeHost deploy failed with "mkdir: No such file".
+        outer = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outer)
+        nested = outer / "home" / "someone"
+        nested.mkdir(parents=True)
+        self.fake_host(under=nested)
+        self.deploy()
+        self.assertTrue((self.dest / "heartbeat.py").exists())
 
     def test_run_keeps_differing_copies(self):
         self.fake_host()
