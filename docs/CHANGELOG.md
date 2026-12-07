@@ -9,6 +9,27 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-07 — the authored embedding backfill makes progress again (#107)
+
+Found by Arden while warming copies of a store (2026-12-06); Claude's review asks in room msg 1579458081014816809.
+
+- **One refused input no longer fails the batch for good.** The backfill embeds up to `BackfillPerTurn` (32) stale
+  fragments in one request. A 1200-character head of dense text can pass bge-small's 512 tokens (#5694's came to
+  520), and llama-server refuses the whole request, so the same batch failed on every turn and nothing in it was
+  embedded. When a batch is refused as too large (or the client can't say why), each fragment is now tried alone,
+  and a refused text is halved, at most 3 times and not below 150 characters, before it is left without a vector.
+  The stored hash is the whole head's, so a fragment embedded from part of its head is current, not stale. When the
+  embedder is down, it isn't retried one at a time.
+- **Unchanged fragments leave the stale window.** The stale query is a timestamp prefilter (vector older than the
+  fragment's last change). A fragment re-tagged or closed without a text edit was rightly not re-embedded, but its
+  vector wasn't re-stamped either, so it came back every turn; with the 32-slot window full of them, an edited
+  fragment behind was never reached (#5035, edited 11-30, sat 41st). Its vector is now re-written as it was, with a
+  new stamp. `Backfill_SkipsFragmentsWhoseTextIsUnchanged` used to assert no write at all; it now asserts no embed
+  and a re-stamp.
+- **Checked on a backup of Arden's live store:** with the deployed binary the queue stayed at 256 for 10 recalls;
+  with this change it fell by 32 a recall to 0 after 8, #5035 and #5694 got vectors, and only FragmentEmbeddings
+  changed. Tests: four new in `EmbeddingMemorySurfacerTests`; the two bug tests are red on main.
+
 ## 2026-12-06 — `pstore note` reads the note the core loads
 
 Arden's #1155 (2026-11-10), seen again 2026-12-06 (room msg 1579006329702449183).
