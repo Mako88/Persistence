@@ -208,12 +208,25 @@ public class EmbeddingMemorySurfacer : IMemorySurfacer
             return;
         }
 
-        var candidates = (await fragmentRepo.GetByIdsAsync(staleIds, ct))
+        var all = (await fragmentRepo.GetByIdsAsync(staleIds, ct))
             .Select(f => (fragment: f, text: EmbedText(f)))
             .Where(x => !string.IsNullOrWhiteSpace(x.text))
             .Select(x => (x.fragment, x.text, hash: VectorMath.ContentHash(x.text)))
-            // The SQL prefilter is on timestamps, so a fragment re-tagged without a text edit lands
-            // here unchanged. The hash catches that and keeps it free.
+            .ToList();
+
+        // The SQL prefilter is on timestamps, so a fragment re-tagged or closed without a text edit lands here
+        // unchanged. The hash keeps it from being embedded again, and its vector is re-stamped as it is: left
+        // stamped before the fragment's change, it came back every turn, and once the window was full of such
+        // fragments an edited one behind them was never reached (#107).
+        foreach (var (fragment, _, hash) in all)
+        {
+            if (stored.TryGetValue(fragment.Id, out var existing) && existing.ContentHash == hash)
+            {
+                await embeddingRepo.UpsertAsync(model, fragment.Id, existing.Vector, hash, ct);
+            }
+        }
+
+        var candidates = all
             .Where(x => !stored.TryGetValue(x.fragment.Id, out var existing) || existing.ContentHash != x.hash)
             .ToList();
 
@@ -222,21 +235,66 @@ public class EmbeddingMemorySurfacer : IMemorySurfacer
             return;
         }
 
-        var vectors = await embeddings.EmbedAsync(candidates.Select(c => c.text).ToList(), ct);
+        var outcome = await embeddings.TryEmbedAsync(candidates.Select(c => c.text).ToList(), ct);
 
-        if (vectors.Count != candidates.Count)
+        if (outcome.Failure is null && outcome.Vectors.Count == candidates.Count)
         {
-            return; // partial results would pair vectors with the wrong fragments
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                await StoreAsync(candidates[i].fragment.Id, outcome.Vectors[i], candidates[i].hash);
+            }
+
+            return;
         }
 
-        for (var i = 0; i < candidates.Count; i++)
+        if (outcome.Failure is not (ChunkFailure.TooLarge or ChunkFailure.Refused))
         {
-            var (fragment, _, hash) = candidates[i];
+            return; // the embedder is down or answered badly: one at a time would fail the same way
+        }
 
-            await embeddingRepo.UpsertAsync(model, fragment.Id, vectors[i], hash, ct);
-            stored[fragment.Id] = new StoredEmbedding(fragment.Id, vectors[i], hash);
+        // One input the embedder refused failed the whole batch on every turn, so nothing behind it was embedded
+        // (#107: a 1200-character head of dense text came to 520 tokens). One at a time, a refused text halved.
+        foreach (var (fragment, text, hash) in candidates)
+        {
+            var piece = text;
+
+            for (var shrink = 0; ; shrink++)
+            {
+                var one = await embeddings.TryEmbedAsync([piece], ct);
+
+                if (one.Failure is null && one.Vectors.Count == 1)
+                {
+                    // The hash is of the whole head, so a fragment embedded from part of it is current, not stale.
+                    await StoreAsync(fragment.Id, one.Vectors[0], hash);
+                    break;
+                }
+
+                if (one.Failure is not (ChunkFailure.TooLarge or ChunkFailure.Refused))
+                {
+                    return;
+                }
+
+                if (shrink == MaxBackfillShrinks || piece.Length / 2 < MinBackfillChars)
+                {
+                    break; // left without a vector; recall still finds it by its words
+                }
+
+                piece = piece[..(piece.Length / 2)];
+            }
+        }
+
+        async Task StoreAsync(long id, float[] vector, string hash)
+        {
+            await embeddingRepo.UpsertAsync(model, id, vector, hash, ct);
+            stored[id] = new StoredEmbedding(id, vector, hash);
         }
     }
+
+    /// <summary>How many times the backfill halves a text the embedder refused before leaving it without a vector.</summary>
+    internal const int MaxBackfillShrinks = 3;
+
+    /// <summary>Shorter than this, half a refused head says too little about the fragment to stand for it.</summary>
+    internal const int MinBackfillChars = 150;
 
     /// <summary>
     /// The text a fragment is embedded from — the opening of its content, or of its summary when it has

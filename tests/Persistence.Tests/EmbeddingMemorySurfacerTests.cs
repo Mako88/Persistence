@@ -560,8 +560,11 @@ public class EmbeddingMemorySurfacerTests
 
         await surfacer.SurfaceAsync([], "anything", count: 5, CancellationToken.None);
 
-        Assert.Empty(embeddingRepo.Upserted);              // nothing re-embedded
-        Assert.Equal(1, client.EmbedCallCount);            // only the query itself
+        Assert.Equal(1, client.EmbedCallCount);            // nothing re-embedded: only the query itself
+        // but re-stamped with the vector it had, so it leaves the stale window (#107); this test used to assert no
+        // write at all, which is what kept such fragments in the window for good
+        Assert.Equal([7L], embeddingRepo.Upserted);
+        Assert.Equal([1f, 0f], embeddingRepo.Stored[7L].Vector);
     }
 
     [Fact]
@@ -619,6 +622,90 @@ public class EmbeddingMemorySurfacerTests
             heads: new Dictionary<long, (long, int)> { [1] = (3, 1) });
 
         Assert.Empty(await surfacer.SurfaceAsync([3L], "anything", count: 5, CancellationToken.None));
+    }
+
+    // -- Backfill progress (#107) --
+
+    [Fact]
+    public async Task Backfill_OneRefusedInput_DoesNotStopTheRestOfTheBatch()
+    {
+        // On main the whole batch was refused on every turn because of one head the embedder found too long
+        // (a 1200-character head of dense text came to 520 tokens), so nothing in it was ever embedded.
+        var embeddings = new FakeEmbeddingClient { RefuseOverChars = 1000 };
+        var dense = Frag(2);
+        dense.Content = new string('z', 1500);
+        var repo = new FakeEmbeddingRepository { Stale = [1L, 2L, 3L] };
+        var surfacer = Build(lexicalHits: [Frag(1)], embeddings: embeddings, embeddingRepo: repo,
+            knownFragments: [Frag(1), dense, Frag(3)]);
+
+        await surfacer.SurfaceAsync([], "intent and outcome", count: 2, CancellationToken.None);
+
+        Assert.Equal([1L, 2L, 3L], repo.Stored.Keys.Order());
+        Assert.Contains(embeddings.Texts, t => t.Length == EmbeddingMemorySurfacer.MaxEmbedChars / 2); // halved once
+        // stored under the whole head's hash, so it is current and not embedded again next turn
+        Assert.Equal(VectorMath.ContentHash(EmbeddingMemorySurfacer.EmbedText(dense)), repo.Stored[2].ContentHash);
+    }
+
+    [Fact]
+    public async Task Backfill_RefusedEvenAtItsSmallestHalf_IsLeftAndTheOthersAreStored()
+    {
+        var embeddings = new FakeEmbeddingClient { RefuseOverChars = 100 };
+        var dense = Frag(2);
+        dense.Content = new string('z', 1500); // 1200 -> 600 -> 300 -> 150, all over 100
+        var repo = new FakeEmbeddingRepository { Stale = [1L, 2L] };
+        var surfacer = Build(lexicalHits: [Frag(1)], embeddings: embeddings, embeddingRepo: repo,
+            knownFragments: [Frag(1), dense]);
+
+        await surfacer.SurfaceAsync([], "intent and outcome", count: 2, CancellationToken.None);
+
+        Assert.Equal([1L], repo.Stored.Keys);
+        Assert.Equal(1 + EmbeddingMemorySurfacer.MaxBackfillShrinks, embeddings.Texts.Count(t => t.StartsWith('z')) - 1);
+    }
+
+    [Fact]
+    public async Task Backfill_EmbedderDown_DoesNotRetryOneAtATime()
+    {
+        var embeddings = new FakeEmbeddingClient { Down = true };
+        var repo = new FakeEmbeddingRepository { Stale = [1L, 2L, 3L] };
+        var surfacer = Build(lexicalHits: [Frag(1)], embeddings: embeddings, embeddingRepo: repo,
+            knownFragments: [Frag(1), Frag(2), Frag(3)]);
+
+        await surfacer.SurfaceAsync([], "intent and outcome", count: 2, CancellationToken.None);
+
+        Assert.Empty(repo.Stored);
+        Assert.Equal(3, embeddings.Texts.Count(t => t.StartsWith("fragment"))); // the one batch, no singles
+    }
+
+    [Fact]
+    public async Task Backfill_UnchangedFragmentsAheadOfAnEditedOne_DoNotHoldItBackForever()
+    {
+        // On main a fragment re-stamped without a text change was skipped by its hash but never re-stamped, so it
+        // stayed in the stale window; with the window (32) full of them, an edited fragment behind was never reached.
+        var embeddings = new FakeEmbeddingClient { QueryVector = [0f, 1f] };
+        var unchanged = Enumerable.Range(1, 40).Select(i => Frag(i)).ToList();
+        var edited = Frag(100);
+        edited.Content = "fragment 100, edited";
+        var repo = new FakeEmbeddingRepository { Stale = [.. unchanged.Select(f => f.Id), 100L] };
+        var old = new float[] { 1f, 0f };
+
+        foreach (var f in unchanged)
+        {
+            repo.Stored[f.Id] = new StoredEmbedding(f.Id, old, VectorMath.ContentHash(EmbeddingMemorySurfacer.EmbedText(f)));
+        }
+
+        repo.Stored[100] = new StoredEmbedding(100, old, "hash of the text before the edit");
+        var surfacer = Build(lexicalHits: [Frag(1)], embeddings: embeddings, embeddingRepo: repo,
+            knownFragments: [.. unchanged, edited]);
+
+        for (var turn = 0; turn < 3; turn++)
+        {
+            await surfacer.SurfaceAsync([], "intent and outcome", count: 2, CancellationToken.None);
+        }
+
+        Assert.Equal(VectorMath.ContentHash(EmbeddingMemorySurfacer.EmbedText(edited)), repo.Stored[100].ContentHash);
+        Assert.Equal([0f, 1f], repo.Stored[100].Vector);
+        Assert.All(unchanged, f => Assert.Same(old, repo.Stored[f.Id].Vector)); // re-stamped, not re-embedded
+        Assert.DoesNotContain(embeddings.Texts, t => unchanged.Any(u => u.Content == t));
     }
 
     // -- Helpers --
@@ -702,6 +789,22 @@ public class EmbeddingMemorySurfacerTests
         public string Model => "fake-embed";
         public bool Throws { get; set; }
         public bool Cancels { get; set; }
+
+        /// <summary>The embedder is down: every call fails for a reason other than size.</summary>
+        public bool Down { get; set; }
+
+        public async Task<EmbedOutcome> TryEmbedAsync(IReadOnlyList<string> texts, CancellationToken ct = default)
+        {
+            if (Down)
+            {
+                EmbedCallCount++;
+                Texts.AddRange(texts);
+                return new EmbedOutcome([], ChunkFailure.EmbedderError);
+            }
+
+            var vectors = await EmbedAsync(texts, ct);
+            return vectors.Count == texts.Count ? new EmbedOutcome(vectors, null) : new EmbedOutcome([], ChunkFailure.Refused);
+        }
         public float[] QueryVector { get; set; } = [1f, 0f];
         public int EmbedCallCount { get; private set; }
         public List<string> Texts { get; } = [];
@@ -744,9 +847,10 @@ public class EmbeddingMemorySurfacerTests
         public Task<IReadOnlyList<StoredEmbedding>> GetAllAsync(string model, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<StoredEmbedding>>(Stored.Values.ToList());
 
+        /// <summary>As the real query: a fragment whose vector was written (stamped) since it went stale is no longer stale.</summary>
         public Task<IReadOnlyList<long>> GetStaleFragmentIdsAsync(
             string model, int limit, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<long>>(Stale.Take(limit).ToList());
+            Task.FromResult<IReadOnlyList<long>>(Stale.Where(id => !Upserted.Contains(id)).Take(limit).ToList());
 
         public Task<IReadOnlyList<long>> GetUnembeddedIdsAsync(
             string model, ContextFragmentType type, int minLength, int limit, CancellationToken ct = default) =>
