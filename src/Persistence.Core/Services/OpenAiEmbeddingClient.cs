@@ -105,13 +105,15 @@ public class OpenAiEmbeddingClient : IEmbeddingClient, IDisposable
 
     /// <summary>
     /// Whether a failed response is the embedder refusing an input as too long: llama-server answers 500 with
-    /// "input (525 tokens) is too large to process" (probed 2026-11-12), others 413. Anything else is an embedder error,
-    /// which chunked query embedding does not answer by splitting. Internal for tests.
+    /// "input (525 tokens) is too large to process" (probed 2026-11-12; same text live 2026-12-07), OpenAI's API
+    /// "This model's maximum context length is ...", others 413. Anything else is an embedder error, which chunked
+    /// query embedding and the authored backfill do not answer by splitting. The match is on those exact phrases, not
+    /// on "too long" or "too large" alone: a proxy's "request took too long" is an outage, and read as a size refusal
+    /// it would send the backfill into up to 32 x 4 single calls inside a recall (Claude's note on #108). Internal for tests.
     /// </summary>
     internal static string Classify(HttpStatusCode status, string? body) =>
         status == HttpStatusCode.RequestEntityTooLarge
-        || (body is not null && (body.Contains("too large", StringComparison.OrdinalIgnoreCase)
-                                 || body.Contains("too long", StringComparison.OrdinalIgnoreCase)
+        || (body is not null && (body.Contains("too large to process", StringComparison.OrdinalIgnoreCase)
                                  || body.Contains("maximum context length", StringComparison.OrdinalIgnoreCase)))
             ? ChunkFailure.TooLarge
             : ChunkFailure.EmbedderError;

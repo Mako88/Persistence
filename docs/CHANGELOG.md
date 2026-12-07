@@ -9,6 +9,14 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-07 — an embedder size refusal is matched on its exact text
+
+**`OpenAiEmbeddingClient.Classify` no longer reads any body containing "too long" or "too large" as a size refusal.**
+It now matches 413, llama-server's "too large to process", and OpenAI's "maximum context length". Since #108 a size
+refusal in the authored backfill is retried one fragment at a time and halved, which can cost up to 32 x 4 single
+calls inside a recall. A proxy or gateway body such as "the request took too long" is an outage, and is now an
+embedder error, which is not retried that way (Claude's non-blocking note on #108).
+
 ## 2026-12-07 — the authored embedding backfill makes progress again (#107)
 
 Found by Arden while warming copies of a store (2026-12-06); Claude's review asks in room msg 1579458081014816809.
