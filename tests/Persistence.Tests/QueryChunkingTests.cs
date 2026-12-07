@@ -459,6 +459,12 @@ public sealed class QueryChunkingTests
     [InlineData(HttpStatusCode.InternalServerError, """{"error":{"message":"input (525 tokens) is too large to process. increase the physical batch size (current batch size: 512)"}}""", ChunkFailure.TooLarge)]
     [InlineData(HttpStatusCode.RequestEntityTooLarge, "", ChunkFailure.TooLarge)]
     [InlineData(HttpStatusCode.ServiceUnavailable, "loading model", ChunkFailure.EmbedderError)]
+    [InlineData(HttpStatusCode.BadRequest, """{"error":{"message":"This model's maximum context length is 8192 tokens, however you requested 9000 tokens"}}""", ChunkFailure.TooLarge)]
+    // A proxy or gateway that merely says "too long" or "too large" is not the embedder refusing an input: since #108 a
+    // size refusal in the backfill costs up to 32 x 4 single calls inside a recall, so these must not be read as one.
+    [InlineData(HttpStatusCode.GatewayTimeout, "<html><body>The request took too long to complete.</body></html>", ChunkFailure.EmbedderError)]
+    [InlineData(HttpStatusCode.BadGateway, "upstream response too long", ChunkFailure.EmbedderError)]
+    [InlineData(HttpStatusCode.InternalServerError, "queue too large, try again later", ChunkFailure.EmbedderError)]
     public async Task The_embedding_client_classes_a_refusal_as_too_large_or_an_embedder_error(HttpStatusCode status, string body, string failure)
     {
         var http = new Mock<ISimpleClient>();
