@@ -18,8 +18,16 @@ namespace Persistence.Tests;
 /// mocked. The streaming path and mid-turn context switch are covered in
 /// <see cref="TurnHandlerStreamingTests"/>.
 /// </summary>
-public class TurnHandlerTests
+public sealed class TurnHandlerTests : IDisposable
 {
+    /// <summary>
+    /// The peer's workspace for every harness here. A turn that yields without a reply writes its raw output to
+    /// abnormal-output under it; without one that lands in the shared temp dir and outlives the run.
+    /// </summary>
+    private readonly string workspace = Directory.CreateTempSubdirectory("turnhandler-").FullName;
+
+    public void Dispose() => Directory.Delete(workspace, recursive: true);
+
     private sealed class Harness
     {
         public readonly Mock<IWorkingContextRepository> ContextRepo = new();
@@ -41,8 +49,9 @@ public class TurnHandlerTests
         public readonly Mock<IDisplayProvider> Display = new();
         public readonly QueryEmbedder QueryEmbedder;
 
-        public Harness()
+        public Harness(string workspace)
         {
+            Config.Container.WorkingDir = workspace;
             var now = DateTimeOffset.UtcNow;
             Context = new WorkingContextEntity { Id = 1, Name = "c", Summary = "s", CreatedUtc = now, LastModifiedUtc = now };
             QueryEmbedder = new QueryEmbedder(new Mock<IEmbeddingClient>().Object, Config, Display.Object);
@@ -97,7 +106,7 @@ public class TurnHandlerTests
     {
         // The app never reads Fallback, so its log is the only signal: an outage that fails the same way every
         // turn must say so every turn, not once per process (Arden, msg 1570122833919610943).
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser), Harness.Turn(ModelAction.RespondToUser));
         h.Surfacer
@@ -116,7 +125,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task NonStreamingPathDispatchesActionAndSavesContext()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         var dispatched = false;
         h.RegisterHandler(ModelAction.RespondToUser, onHandle: () => dispatched = true);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
@@ -133,7 +142,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task DispatchesThinkBeforeSideEffectingActionsEvenWhenEmittedLast()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         var order = new List<ModelAction>();
         h.RegisterHandler(ModelAction.RespondToUser, onHandle: () => order.Add(ModelAction.RespondToUser));
         h.RegisterHandler(ModelAction.Think, onHandle: () => order.Add(ModelAction.Think));
@@ -158,7 +167,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task UnparseableResponseIsRetriedWithFeedback()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Unparsed(), Harness.Turn(ModelAction.RespondToUser));
 
@@ -180,7 +189,7 @@ public class TurnHandlerTests
     {
         // Regression: an always-unparseable model response must stop after MaxActionIterations
         // retries rather than loop forever. (This test would hang before the iteration-count fix.)
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.Config.MaxActionIterations = 3;
         h.RegisterHandler(ModelAction.RespondToUser);
         h.Parser.Setup(p => p.Parse(It.IsAny<string>())).Returns(Harness.Unparsed());
@@ -195,7 +204,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task TurnWithoutAResponsePublishesANotice()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.ManageContext);
         h.ParseReturns(Harness.Turn(ModelAction.ManageContext));
 
@@ -207,7 +216,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task UserInputIsPersistedAsAChatMessage()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -220,7 +229,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task InitialMessageIsAttributedToTheNamedHumanPeer()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -241,7 +250,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task ARelayedPeerMessageLandsAsAPeerVoiceNotAPersons()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -260,7 +269,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task AnOverheardPeerDoesNotBecomeTheActiveSpeaker()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
         h.Session.ActiveLocalPeerName = "John";
@@ -275,7 +284,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task ADirectedMessageKeepsItsAddressee()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -289,7 +298,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task AHumanMessageIsABroadcastByDefault()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -302,7 +311,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task AFreshUtteranceIsMintedACrossPeerId()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -318,7 +327,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task ARelayedUtteranceKeepsTheOriginalIdAndCarriesItsOwnDepth()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
         var originalId = Guid.NewGuid().ToString();
@@ -337,7 +346,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task ANullPeerNameFallsBackToTheConfiguredDefault()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.Config.SelectedLocalPeer = "John";
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
@@ -353,7 +362,7 @@ public class TurnHandlerTests
     {
         // The concurrency-safety fix (ADR-0007): two people queue messages while a turn holds the lock;
         // each must be attributed to its own sender, not to whoever most recently touched the session.
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
         var handler = h.Build();
@@ -372,7 +381,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task AWakeNoteIsInjectedAsATransientFragmentForAnAutonomousTurn()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
@@ -388,7 +397,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task AQueuedSystemNoteSurfacesInTheNextTurn()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser);
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
         var handler = h.Build();
@@ -403,7 +412,7 @@ public class TurnHandlerTests
     [Fact]
     public async Task AHandlerExceptionIsCaughtAndLoggedAsError()
     {
-        var h = new Harness();
+        var h = new Harness(workspace);
         h.RegisterHandler(ModelAction.RespondToUser, onHandle: () => throw new InvalidOperationException("boom"));
         h.ParseReturns(Harness.Turn(ModelAction.RespondToUser));
 
