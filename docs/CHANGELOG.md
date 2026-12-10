@@ -9,6 +9,14 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-10 — pinned: what recall finds before a vector exists
+
+**Two tests pin what keyword recall does for an item that has no vector yet.** Nothing in the behaviour changed. An
+authored fragment with no vector still comes back by its words, because the words ranking is unioned with meaning. A
+past utterance with no vector does not come back once meaning runs, because utterances must be found by both words and
+meaning. That second case blocks a background embedder (Arden's check, room msg 1580614937238053036). The fix is
+proposed in `docs/design/background-embedder.md`.
+
 ## 2026-12-07 — an embedder size refusal is matched on its exact text
 
 **`OpenAiEmbeddingClient.Classify` no longer reads any body containing "too long" or "too large" as a size refusal.**

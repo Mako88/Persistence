@@ -24,11 +24,16 @@ public sealed class FragmentStoreTests : IDisposable
         transcriptDirs.ForEach(d => Directory.Delete(d, recursive: true));
     }
 
-    private Task<FragmentStore> OpenAsync(bool newerNoteInCore = false, Persistence.Services.IEmbeddingClient? embedder = null, int queryTailChars = 0, int queryChunkChars = 0)
+    private Task<FragmentStore> OpenAsync(bool newerNoteInCore = false, Persistence.Services.IEmbeddingClient? embedder = null, int queryTailChars = 0, int queryChunkChars = 0, int? backfillPerTurn = null)
     {
         var config = new AppConfig { PeerName = "Claude", NewerNoteInCore = newerNoteInCore };
         config.DatabasePath = db;
         config.Embedding.QueryTailChars = queryTailChars;
+        if (backfillPerTurn is { } backfill)
+        {
+            config.Embedding.BackfillPerTurn = backfill;
+        }
+
         config.Embedding.QueryChunkChars = queryChunkChars;
         return FragmentStore.OpenAsync(config, embedder: embedder);
     }
@@ -632,6 +637,68 @@ public sealed class FragmentStoreTests : IDisposable
         Assert.StartsWith("fragments: the embedder gave no vector", refused.PathWhy);
         Assert.Equal("semantic", again.Path); // reset for each recall: one fallback doesn't stick
         Assert.Equal(("words-setting", "embedding is off"), (off.Path, off.PathWhy));
+    }
+
+    [Fact]
+    public async Task A_fragment_written_mid_wake_with_no_vector_yet_is_recalled_by_its_words()
+    {
+        // Arden, 2026-12-10 (room msg 1580614937238053036), before any background embedder: a fragment added mid-wake
+        // must reach keyword recall before it has a vector. BackfillPerTurn 0 is that embedder's recall path: recall
+        // does no write work, so the new fragment stays without a vector, while an older one already has its own.
+        var warm = await OpenAsync(embedder: new WordsEmbedder());
+        await warm.AddAsync("Personal", "The checkpoint resumes after the game closes on the shared card.", null, null, null, [], false);
+        await warm.RecallAsync("warm the vectors", 3, []); // the older fragment is embedded
+
+        var store = await OpenAsync(embedder: new WordsEmbedder(), backfillPerTurn: 0);
+        var fresh = await store.AddAsync("Personal", "Quokka telemetry lands in the receipts table every night.", null, null, null, [], false);
+        var recalled = await store.RecallAsync("where does the quokka telemetry land?", 3, []);
+
+        Assert.Contains(recalled.Here, f => f.Id == fresh.Id);
+        Assert.Equal("semantic", recalled.Path); // meaning ran (over the older vector), and the words still brought the new one
+        Assert.Equal(0, await VectorCountAsync(fresh.Id)); // it came by its words, not by a vector made on the way
+    }
+
+    [Fact]
+    public async Task A_past_utterance_with_no_vector_yet_is_not_recalled_once_meaning_runs()
+    {
+        // The other half of Arden's check, and the blocker it found: past utterances come back only where the words AND
+        // the meaning both find them (ConversationRecaller.RecallAsync, the intersection). One the embedder has not reached
+        // has no meaning side, so its words alone never bring it back, however exact. Here the embedder refuses it, which
+        // leaves it without a vector exactly as a background embedder's queue would. When this test goes red, the rule
+        // changed: update the background-embedder design (docs/design/background-embedder.md).
+        File.WriteAllLines(transcript, [
+            """{"type":"user","uuid":"u1","timestamp":"2026-11-07T01:00:00Z","message":{"role":"user","content":"the checkpoint resumes when the game closes, said long ago, before the card was ever shared"}}""",
+        ]);
+        var store = await OpenAsync(embedder: new WordsEmbedder { RefuseOverChars = 150 });
+        await store.KeepConversationAsync(transcript, "John");
+        await store.RecallAsync("warm the vectors", 3, [], said: 3); // the first utterance is embedded
+
+        File.AppendAllLines(transcript, [
+            $$$"""{"type":"user","uuid":"u2","timestamp":"2026-11-07T02:00:00Z","message":{"role":"user","content":"quokka telemetry lands in the receipts table every night {{{new string('w', 120)}}}"}}""",
+        ]);
+        await store.KeepConversationAsync(transcript, "John");
+        var fresh = (await store.SearchAsync("quokka", 5)).Single();
+
+        var recalled = await store.RecallAsync("where does the quokka telemetry land?", 3, [], said: 3);
+
+        Assert.Equal(0, await VectorCountAsync(fresh.Id));
+        Assert.DoesNotContain("past utterances", recalled.PathWhy ?? ""); // the utterances' part compared meaning, no fallback
+        Assert.DoesNotContain(recalled.Said, f => f.Id == fresh.Id);
+
+        // The control: once it has a vector, the same question brings it back. The miss was the missing vector, not the words.
+        var embedded = await (await OpenAsync(embedder: new WordsEmbedder())).RecallAsync("where does the quokka telemetry land?", 3, [], said: 3);
+        Assert.Equal(1, await VectorCountAsync(fresh.Id));
+        Assert.Contains(embedded.Said, f => f.Id == fresh.Id);
+    }
+
+    private async Task<long> VectorCountAsync(long fragmentId)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={db}");
+        await connection.OpenAsync();
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM FragmentEmbeddings WHERE ContextFragmentId = $id";
+        command.Parameters.AddWithValue("$id", fragmentId);
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     [Fact]
