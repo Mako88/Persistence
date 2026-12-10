@@ -16,7 +16,13 @@ public sealed class StoreServerTests : IDisposable
 {
     private readonly string db = Path.Combine(Path.GetTempPath(), $"store-{Guid.NewGuid():N}.db");
 
-    public void Dispose() => TestDatabase.Cleanup(db);
+    private readonly List<string> sockets = [];
+
+    public void Dispose()
+    {
+        TestDatabase.Cleanup(db);
+        sockets.ForEach(File.Delete);
+    }
 
     private async Task<int> ServeAsync(TimeSpan each)
     {
@@ -100,6 +106,7 @@ public sealed class StoreServerTests : IDisposable
         config.DatabasePath = db;
         var store = await FragmentStore.OpenAsync(config);
         var socket = Path.Combine(Path.GetTempPath(), $"store-{Guid.NewGuid():N}.sock");
+        sockets.Add(socket);
         var bound = await StartAsync(listening => Server.ServeAsync(store, db, port, async (_, _) =>
         {
             System.Console.Out.Write("answered");

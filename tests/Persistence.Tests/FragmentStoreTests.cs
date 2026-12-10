@@ -15,11 +15,13 @@ public sealed class FragmentStoreTests : IDisposable
 {
     private readonly string db = Path.Combine(Path.GetTempPath(), $"store-{Guid.NewGuid():N}.db");
     private readonly string transcript = Path.Combine(Path.GetTempPath(), $"transcript-{Guid.NewGuid():N}.jsonl");
+    private readonly List<string> transcriptDirs = [];
 
     public void Dispose()
     {
         TestDatabase.Cleanup(db);
         File.Delete(transcript);
+        transcriptDirs.ForEach(d => Directory.Delete(d, recursive: true));
     }
 
     private Task<FragmentStore> OpenAsync(bool newerNoteInCore = false, Persistence.Services.IEmbeddingClient? embedder = null, int queryTailChars = 0, int queryChunkChars = 0)
@@ -1157,6 +1159,7 @@ public sealed class FragmentStoreTests : IDisposable
     {
         var dir = Path.Combine(Path.GetTempPath(), $"sessions-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
+        transcriptDirs.Add(dir);
         var at = DateTimeOffset.UtcNow - ago;
         var path = Path.Combine(dir, $"{session}.jsonl");
         File.WriteAllLines(path, said.Select((s, i) => s.Role == "user"

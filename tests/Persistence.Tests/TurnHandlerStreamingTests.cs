@@ -12,8 +12,16 @@ using System.Text.Json.Nodes;
 
 namespace Persistence.Tests;
 
-public class TurnHandlerStreamingTests
+public sealed class TurnHandlerStreamingTests : IDisposable
 {
+    /// <summary>
+    /// The peer's workspace for these turns. A turn that yields without a reply writes its raw output to
+    /// abnormal-output under it; without one that lands in the shared temp dir and outlives the run.
+    /// </summary>
+    private readonly string workspace = Directory.CreateTempSubdirectory("turnhandler-").FullName;
+
+    public void Dispose() => Directory.Delete(workspace, recursive: true);
+
     private static async IAsyncEnumerable<ModelStreamEvent> StreamEvents()
     {
         yield return ModelStreamEvent.ReasoningSummary("thinking…");
@@ -99,6 +107,7 @@ public class TurnHandlerStreamingTests
         eventBus.Subscribe<ModelReasoningDelta>((_, e) => { reasoningDeltas.Add(e.Delta); return Task.CompletedTask; });
 
         var config = new AppConfig { Streaming = true, MaxActionIterations = 5 };
+        config.Container.WorkingDir = workspace;
 
         var turnHandler = new TurnHandler(
             workingContextRepo.Object,
@@ -220,6 +229,7 @@ public class TurnHandlerStreamingTests
         actionHandlers.Setup(i => i.TryGetValue(ModelAction.RespondToUser, out respondObj)).Returns(true);
 
         var config = new AppConfig { Streaming = false, MaxActionIterations = 5 };
+        config.Container.WorkingDir = workspace;
 
         var turnHandler = new TurnHandler(
             workingContextRepo.Object,
