@@ -644,17 +644,26 @@ public sealed class FragmentStoreTests : IDisposable
     {
         // Arden, 2026-12-10 (room msg 1580614937238053036), before any background embedder: a fragment added mid-wake
         // must reach keyword recall before it has a vector. BackfillPerTurn 0 is that embedder's recall path: recall
-        // does no write work, so the new fragment stays without a vector, while an older one already has its own.
+        // does no write work, so the new fragment stays without a vector, while the older ones already have theirs.
+        //
+        // What this pins is the words list in the fusion (EmbeddingMemorySurfacer.SurfaceAsync, Fuse(lexicalRanked, ...)),
+        // not just "it comes back somehow". Arden's PR #111 review found two other routes that returned it with the union
+        // removed: the words-only branch when meaning ranks nothing, and FragmentStore.RecallAsync's later rounds. So three
+        // older fragments share only "the" with the question: the words side ignores it (3 letters), the meaning side
+        // ranks all three, and they fill all 3 slots in round 1, so no second round runs. Only the union brings the new one.
+        // Mutation-checked: Fuse([], semanticRanked, ...) turns this red.
         var warm = await OpenAsync(embedder: new WordsEmbedder());
         await warm.AddAsync("Personal", "The checkpoint resumes after the game closes on the shared card.", null, null, null, [], false);
-        await warm.RecallAsync("warm the vectors", 3, []); // the older fragment is embedded
+        await warm.AddAsync("Personal", "The bridge restarts the room service after a deploy.", null, null, null, [], false);
+        await warm.AddAsync("Personal", "The daily wake starts at three in the afternoon.", null, null, null, [], false);
+        await warm.RecallAsync("warm the vectors", 3, []); // the older fragments are embedded
 
         var store = await OpenAsync(embedder: new WordsEmbedder(), backfillPerTurn: 0);
         var fresh = await store.AddAsync("Personal", "Quokka telemetry lands in the receipts table every night.", null, null, null, [], false);
         var recalled = await store.RecallAsync("where does the quokka telemetry land?", 3, []);
 
         Assert.Contains(recalled.Here, f => f.Id == fresh.Id);
-        Assert.Equal("semantic", recalled.Path); // meaning ran (over the older vector), and the words still brought the new one
+        Assert.Equal("semantic", recalled.Path); // meaning ran (over the older vectors), and the words still brought the new one
         Assert.Equal(0, await VectorCountAsync(fresh.Id)); // it came by its words, not by a vector made on the way
     }
 
@@ -689,6 +698,37 @@ public sealed class FragmentStoreTests : IDisposable
         var embedded = await (await OpenAsync(embedder: new WordsEmbedder())).RecallAsync("where does the quokka telemetry land?", 3, [], said: 3);
         Assert.Equal(1, await VectorCountAsync(fresh.Id));
         Assert.Contains(embedded.Said, f => f.Id == fresh.Id);
+    }
+
+    [Fact]
+    public async Task A_pending_utterance_that_shares_one_common_word_stays_out()
+    {
+        // Guard for build step 1 of docs/design/background-embedder.md (Arden's PR #111 review). The words side of
+        // utterance recall is an OR over any non-filler word, so "let a pending utterance through on its words" alone
+        // would admit any 80+ char utterance that shares one ordinary word: the "Sounds good!" case the intersection
+        // stopped. Here "deploy" is common (in many utterances) and is the only word the pending one shares with the
+        // question. It must stay out whatever the pending rule becomes. Green today (the intersection drops every pending
+        // utterance); a rule weaker than the design's (a rare shared term) turns it red. Mutation-checked: returning
+        // Fuse(lexical, semantic, count) in place of the intersection turns this red.
+        var lines = Enumerable.Range(0, 12).Select(i =>
+            $$$"""{"type":"user","uuid":"c{{{i}}}","timestamp":"2026-11-07T01:{{{i:00}}}:00Z","message":{"role":"user","content":"deploy number {{{i}}} went out"}}""").ToList();
+        lines.Add("""{"type":"user","uuid":"u1","timestamp":"2026-11-07T01:30:00Z","message":{"role":"user","content":"the checkpoint resumes when the game closes, said long ago, before the card was ever shared"}}""");
+        File.WriteAllLines(transcript, lines);
+        var store = await OpenAsync(embedder: new WordsEmbedder { RefuseOverChars = 150 });
+        await store.KeepConversationAsync(transcript, "John");
+        await store.RecallAsync("warm the vectors", 3, [], said: 3); // the short ones and the first long one are embedded
+
+        File.AppendAllLines(transcript, [
+            $$$"""{"type":"user","uuid":"u2","timestamp":"2026-11-07T02:00:00Z","message":{"role":"user","content":"before the deploy I moved the chairs around the kitchen and watered every plant on the balcony {{{new string('w', 80)}}}"}}""",
+        ]);
+        await store.KeepConversationAsync(transcript, "John");
+        var pending = (await store.SearchAsync("chairs", 5)).Single();
+
+        var recalled = await store.RecallAsync("did the quokka deploy finish?", 3, [], said: 3);
+
+        Assert.Equal(0, await VectorCountAsync(pending.Id)); // pending, as under a background embedder
+        Assert.DoesNotContain("past utterances", recalled.PathWhy ?? ""); // meaning ran for the utterances
+        Assert.DoesNotContain(recalled.Said, f => f.Id == pending.Id);
     }
 
     private async Task<long> VectorCountAsync(long fragmentId)
