@@ -38,7 +38,9 @@ by kind. Both answers are pinned by tests in `FragmentStoreTests.cs`.
   (`000_InitialCreate.sql:238`). Recall takes the words ranking first (`EmbeddingMemorySurfacer.cs:74`) and fuses it with
   meaning as a union (`:87`). A fragment with no vector still enters by its words. Its handicap is that it gets one RRF
   contribution where an embedded match gets two. Test: `A_fragment_written_mid_wake_with_no_vector_yet_is_recalled_by_its_words`
-  (`BackfillPerTurn` 0, the fragment has no vector, and recall still returns it).
+  (`BackfillPerTurn` 0, the fragment has no vector, and recall still returns it). Two other routes also return such a
+  fragment: the words-only branch when meaning ranks nothing, and a later round of `FragmentStore.RecallAsync` (Arden's
+  review of #111). The test shuts both off, so it pins the union itself: removing the words list from `Fuse` turns it red.
 - **Past utterances: no. This blocks the design until it is fixed.** Once meaning runs, an utterance comes back only when
   the words and the meaning both find it (`ConversationRecaller.cs:107`, the intersection, which was added so "Sounds good!"
   stops matching "Sounds good!"). An utterance with no vector has no meaning side, so even an exact keyword match is
@@ -50,8 +52,25 @@ by kind. Both answers are pinned by tests in `FragmentStoreTests.cs`.
   this session's tail.
 
 **Fix, before the loop ships:** an utterance that is *pending* (no vector under the current key) is let through on
-its words alone. The intersection becomes `agreed ∪ (lexical ∩ pending)`. The acknowledgement guards that already run
-before this point (80-char minimum, the filler words, the importance floor) still apply. When the background loop is off,
+a strong words reason: it shares at least one **rare** term with the message. The intersection becomes
+`agreed ∪ (lexical ∩ pending ∩ rare-term)`. The acknowledgement guards that already run before this point (80-char
+minimum, the filler words, the importance floor) still apply.
+
+Why not plain `lexical ∩ pending` (Arden, #111 review): the words side is an OR over any non-filler word of 4+ letters,
+so every pending utterance of 80+ characters that shares one ordinary word with the message would come through. That is
+the case the intersection was added to stop. Why a rare term, over the other two candidates:
+- *Rare term* (document frequency under a floor, read from the FTS index over past utterances). It is the reason that
+  was clean in the floor arm: `kw1` (≥1 shared term in ≤3 of 983 fragments) fired on 0 of 6 controls, and `kw2` (≥2
+  shared terms) fired on 4 real rows and hit a non-gold item every time (`reports/floor-claude-2026-12-10.md`). The
+  caveat from that report holds: those controls did not test the keyword path, so the threshold is set on the grown
+  control set, as a fraction of the utterance count, not copied from the fragment number.
+- *Two or more shared content words*: two common words ("store", "recall") are everywhere in our conversations, so it
+  only shifts the leak. Worse than kw1 on the bench.
+- *Exact phrase*: too strict for paraphrased questions, and needs phrase extraction from the message.
+
+Guard: `A_pending_utterance_that_shares_one_common_word_stays_out`. Green today, because the intersection drops every
+pending utterance; it must stay green after step 1. The naive `agreed ∪ (lexical ∩ pending)` turns it red
+(mutation-checked). When the background loop is off,
 nothing changes, because the synchronous backfill leaves almost nothing pending. On my store at 16:2xZ, 1 of 17,113
 utterances had no vector. The utterance test is written to go red when this rule changes, and then it gets updated to the
 new rule.
@@ -63,7 +82,8 @@ halve refused texts the way the fragment backfill does.
 
 ## Build order
 
-1. The pending-utterance rule, with the test flipped and a test for the acknowledgement guard (PR, one reviewer).
+1. The pending-utterance rule (rare shared term), with the utterance test flipped and the common-word guard kept green
+   (PR, one reviewer).
 2. The pending count on the path line and in the bench record.
 3. The loop in `serve` behind `PERSISTENCE_EMBEDDING_BACKGROUND=false` (off by default), on claude/self first. Logged
    per #22605: how long pending items wait, and the p50/p95 of recall latency before and after.

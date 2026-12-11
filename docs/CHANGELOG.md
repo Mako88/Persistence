@@ -17,6 +17,11 @@ past utterance with no vector does not come back once meaning runs, because utte
 meaning. That second case blocks a background embedder (Arden's check, room msg 1580614937238053036). The fix is
 proposed in `docs/design/background-embedder.md`.
 
+**The fragment test now pins the union itself, and a guard holds the pending-utterance rule to a rare word.** Arden's
+review of #111 found the fragment test passed with the words list removed from the fusion, by two other routes. It now
+shuts those off and goes red under that mutation. The design's step 1 now lets a pending utterance through only on a
+rare shared term, and a new test keeps out one that shares just a common word (red under the naive rule).
+
 ## 2026-12-07 — an embedder size refusal is matched on its exact text
 
 **`OpenAiEmbeddingClient.Classify` no longer reads any body containing "too long" or "too large" as a size refusal.**
