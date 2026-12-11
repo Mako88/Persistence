@@ -641,16 +641,20 @@ internal sealed partial class FragmentStore(
     /// except for up to <paramref name="wander"/> of them that rank among the best overall, returned apart: a memory from elsewhere is
     /// where a new idea can come from, and labelled as such it reads as a stray thought rather than a rule here.
     /// <paramref name="said"/> past utterances come with them (<see cref="ConversationRecaller"/>).
+    /// <paramref name="names"/>, when given, is the text a project must be named in to be in hand,
+    /// instead of <paramref name="text"/>: the room's fixed preamble ("This is the room") put project/room in hand on
+    /// every wake, a bonus for the channel a fragment came through rather than what it says (Arden, 2026-12-11).
     /// </summary>
     public async Task<Recalled> RecallAsync(
         string text, int count, IReadOnlyCollection<long> exclude, string? project = null,
-        int wander = 0, int said = 0, DateTimeOffset? before = null)
+        int wander = 0, int said = 0, DateTimeOffset? before = null,
+        string? names = null)
     {
         queryEmbedder.Clear();
         var projects = (await FindTagAsync(ProjectTag))?.Id;
         // A project the message names out loud ("the Minecraft mods folder") is in hand for this message,
         // whichever project the session sits in: its fragments count as here, not as a wander.
-        var named = await NamedProjectsAsync(text, projects);
+        var named = await NamedProjectsAsync(names ?? text, projects);
         var skip = exclude.ToHashSet();
         var kept = new List<ContextFragmentEntity>();
         var elsewhere = new List<ContextFragmentEntity>();

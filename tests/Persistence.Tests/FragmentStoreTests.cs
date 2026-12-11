@@ -203,6 +203,21 @@ public sealed class FragmentStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Names_given_apart_decide_which_projects_are_named_not_the_whole_query()
+    {
+        // The room's preamble says "This is the room" on every wake and put project/room in hand (Arden, 2026-12-11).
+        var store = await OpenAsync();
+        var room = await store.AddAsync("Personal", "Silence is fine when nothing is asked of you.", null, 0.5f, null, ["project/room"], false);
+        const string wake = "This is the room (Discord). Messages: is silence fine when nothing is asked?";
+
+        var whole = await store.RecallAsync(wake, 5, [], "work");
+        Assert.Contains(room.Id, whole.Here.Select(f => f.Id));
+
+        var messagesOnly = await store.RecallAsync(wake, 5, [], "work", names: "is silence fine when nothing is asked?");
+        Assert.DoesNotContain(room.Id, messagesOnly.Here.Select(f => f.Id));
+    }
+
+    [Fact]
     public async Task What_this_session_wrote_leads_the_core_ahead_of_weightier_fragments()
     {
         var store = await OpenAsync();

@@ -83,12 +83,14 @@ const string Usage = """
       list [--type <type>] [--tag <a/b>] [--archived] [--limit 50] [--after <id>]  --after: newer ids only, oldest first
       search <words...> [--limit 20]        full text, conversation included
       recall <words...> [--text <text|->] [--limit 3] [--exclude <id,id>]... [--snippet 300] [--project <name>]
-             [--wander 0] [--said 0] [--before <when>] [--diagnostics]
+             [--wander 0] [--said 0] [--before <when>] [--names <text>] [--diagnostics]
                                             associative recall: the authored fragments most related, by
                                             meaning (PERSISTENCE_EMBEDDING_*) fused with exact words; other
                                             projects' fragments are left out, as the core leaves them out,
                                             but for --wander of the best of them, labelled; --said adds past
-                                            utterances (said before --before, so not this session's)
+                                            utterances (said before --before, so not this session's);
+                                            --names: the text a project must be named in to be in hand
+                                            (default: the recall text)
                                             --diagnostics: one stderr line, recall-path: semantic |
                                             semantic-degraded (part: why) |
                                             words-setting | words-fallback (why) | unknown, the path
@@ -602,7 +604,8 @@ static async Task<int> Run(CommandLine line, FragmentStore store)
                 ? DateTimeOffset.TryParse(at, out var t) ? t : throw new UsageException($"'{at}' is not a date and time.")
                 : (DateTimeOffset?)null;
             var recalled = await store.RecallAsync(line.Text("text") ?? string.Join(' ', line.Positional), line.GetInt("limit", 3),
-                exclude, line.Get("project"), line.GetInt("wander", 0), line.GetInt("said", 0), before);
+                exclude, line.Get("project"), line.GetInt("wander", 0), line.GetInt("said", 0), before,
+                line.Get("names"));
             // Never silent: QueryEmbedder.Note has already put the fallback on stderr (through QuietDisplay.ShowError)
             // for a script; here it goes at the head of what a reader sees. Writing it to stderr again doubled it.
             // --diagnostics: the path recall actually took, one line on stderr, so a benchmark labels each turn from the

@@ -9,6 +9,16 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-11 — a room wake can name projects from its messages alone
+
+**`PERSISTENCE_RECALL_ROOM_NAMES_FROM_MESSAGES` (off by default) has a room wake name projects from its messages,
+not the room's fixed preamble.** The preamble says "This is the room", so with strip off `project/room` was in hand on
+every wake: a bonus for the channel a fragment came through, not for what it says (Arden, msg 1580935271497601165).
+With the switch on, the hook passes the wake's messages (read back by roomcore, as `recall_query` does) as
+`recall --names <text>`, the text the store names projects from; the query itself is unchanged. The worked-in scope
+(`--also`) this PR first carried was measured on both selves' sets and failed (room msgs 1580970097466409114,
+1580978664412029059), so it is gone.
+
 ## 2026-12-11 — worked-in names: a bare repository's own name, and a session's own repository
 
 **`repo_of` names a bare repository for its own folder, and a session records its own repository as worked in.**

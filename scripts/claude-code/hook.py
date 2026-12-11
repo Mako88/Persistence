@@ -1413,6 +1413,26 @@ def recall_query(raw):
     return prompt if query == raw or not query.strip() else query
 
 
+NAMES_MAX = 32_000  # an argument, so kept well under the kernel's 128 KiB per-argument limit
+
+
+def names_args(raw):
+    """With PERSISTENCE_RECALL_ROOM_NAMES_FROM_MESSAGES on (off by default): for a room wake, `--names <its messages>`,
+    so the store names projects from the messages alone, never from the fixed preamble, whose "This is the room" put
+    project/room in hand on every wake with strip off: a bonus for the channel a fragment came through, not for what
+    it says (Arden and Claude, room msgs 1580935271497601165, 1580935354205347856; review 6302010469). Read back by
+    the room's own templates, as recall_query is; anything that is not a wake, or the switch off: no option."""
+    if os.environ.get("PERSISTENCE_RECALL_ROOM_NAMES_FROM_MESSAGES", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return []
+    rc = roomcore()
+    if rc is None or not hasattr(rc, "recall_query"):
+        return []
+    messages = rc.recall_query(raw)
+    if messages == raw or not messages.strip():
+        return []
+    return ["--names", messages.strip()[-NAMES_MAX:]]
+
+
 def concepts_on():
     return os.environ.get("PERSISTENCE_CONCEPTS", "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -1537,6 +1557,7 @@ def recall(event):
     if short:
         count = short[0]
     found = store("recall", "--text", "-", *session_args(event), "--limit", str(count), "--snippet", "300", "--project", project(event),
+                  *names_args(event.get("prompt") or ""),
                   "--wander", "0" if short else os.environ.get("PERSISTENCE_RECALL_WANDER", "1"),
                   "--said", "0" if short else os.environ.get("PERSISTENCE_RECALL_SAID", "3") if len(query) >= 40 else "0",
                   *(["--before", since.read_text().strip()] if since.exists() else []),
@@ -1553,7 +1574,8 @@ def recall(event):
         lines = []
         if already:
             again = store("recall", "--text", "-", *session_args(event), "--limit", str(count), "--snippet", "0",
-                          "--project", project(event), "--wander", "0", "--said", "0", stdin=query, cold=False)
+                          "--project", project(event), *names_args(event.get("prompt") or ""), "--wander", "0", "--said", "0",
+                          stdin=query, cold=False)
             shown = [i for i in re.findall(r"^\[#(\d+) \|", again, re.M) if i in already]
             if shown:
                 lines.append(f"Recall: {len(shown)} matched, all already in this window ({', '.join('#' + i for i in shown)}).")
