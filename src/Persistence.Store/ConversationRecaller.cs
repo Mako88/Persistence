@@ -53,11 +53,7 @@ internal sealed class ConversationRecaller(
             && f.Importance >= Unimportant && !exclude.Contains(f.Id)
             && (before is null || f.CreatedUtc < before || (session is not null && f.SessionId != session));
 
-        var terms = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(w => new string(w.Where(ContextFragmentRepository.IsIndexChar).ToArray()))
-            .Where(w => (w.Length > 3 || ContextFragmentRepository.IsNumberIdentifier(w)) && w.Any(char.IsLetterOrDigit) && !Filler.Contains(w))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Select(w => $"\"{w}\"");
-        var match = string.Join(" OR ", terms);
+        var match = BuildMatch(text);
         var lexical = match.Length == 0 ? [] : (await fragments.SearchRelevantAsync(match, Pool * 4)).Where(Wanted).Take(Pool).ToList();
 
         var semantic = new List<ContextFragmentEntity>();
@@ -110,6 +106,17 @@ internal sealed class ConversationRecaller(
     }
 
     /// <summary>Words in nearly every message, which match acknowledgements, not what a message is about.</summary>
+    /// <summary>
+    /// The full-text query for <paramref name="text"/>: its words of four letters or more, or a '#' number however short
+    /// ("#30"), each kept with the characters the index keeps in a token (<see cref="ContextFragmentRepository.IsIndexChar"/>),
+    /// so "#30" searches for the identifier, not every "30". Empty when no word qualifies.
+    /// </summary>
+    internal static string BuildMatch(string text) => string.Join(" OR ", text
+        .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(w => new string(w.Where(ContextFragmentRepository.IsIndexChar).ToArray()))
+        .Where(w => (w.Length > 3 || ContextFragmentRepository.IsNumberIdentifier(w)) && w.Any(char.IsLetterOrDigit) && !Filler.Contains(w))
+        .Distinct(StringComparer.OrdinalIgnoreCase).Select(w => $"\"{w}\""));
+
     private static readonly HashSet<string> Filler = new(StringComparer.OrdinalIgnoreCase)
     {
         "sounds", "good", "great", "thanks", "thank", "okay", "yeah", "cool", "awesome", "perfect", "nice", "sure",

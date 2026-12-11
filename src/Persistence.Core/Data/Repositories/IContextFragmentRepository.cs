@@ -56,7 +56,8 @@ public interface IContextFragmentRepository : IEntityRepository<ContextFragmentE
 
     /// <summary>
     /// How many fragments the full-text index holds, and for each of <paramref name="prefixes"/> (letters and digits
-    /// only) how many contain a word starting with it: the document frequencies behind a word's rarity.
+    /// only) how many contain a word starting with it, with or without a leading '#': the document frequencies behind a
+    /// word's rarity.
     /// </summary>
     Task<(long Total, IReadOnlyDictionary<string, long> Containing)> PrefixDocumentCountsAsync(IReadOnlyCollection<string> prefixes);
 

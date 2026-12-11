@@ -269,6 +269,23 @@ public sealed class RepositoryQueryTests : IAsyncLifetime
             (await fragments.SearchRelevantAsync(MemorySurfacer.BuildFtsQuery("#general")!)).Select(f => f.Id));
     }
 
+    // Rarity splits text on IsPrefixChar, so "#general" is the word "general" to it; the count behind that rarity must
+    // see it too, though the index now holds "#general" as one token (Arden's review of #115: "genera"* 1558 -> 1235).
+    [Fact]
+    public async Task PrefixCountsAWordTheIndexHoldsWithALeadingHash()
+    {
+        await SaveFragmentsAsync(
+            "posted in #general for the room",
+            "a general rule about reviews",
+            "the generator ran overnight",
+            "nothing related here");
+
+        var (_, containing) = await fragments.PrefixDocumentCountsAsync(["genera", "room"]);
+
+        Assert.Equal(3, containing["genera"]);
+        Assert.Equal(1, containing["room"]);
+    }
+
     [Fact]
     public async Task ForgottenFragmentsDropOutOfRelevanceSearchButStayRecoverable()
     {

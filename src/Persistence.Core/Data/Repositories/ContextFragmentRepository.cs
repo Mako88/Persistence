@@ -195,7 +195,9 @@ public class ContextFragmentRepository : EntityRepository<ContextFragmentEntity>
                 throw new ArgumentException($"A prefix is letters and digits only, not '{prefix}'.", nameof(prefixes));
             }
 
-            var match = $"\"{prefix}\"*";
+            // A word the index holds with a leading '#' (migration 025: "#general") is still that word to a caller that
+            // splits on IsPrefixChar, so it counts here too, as it did before '#' joined the token.
+            var match = $"\"{prefix}\"* OR \"#{prefix}\"*";
             containing[prefix] = (await QueryAsync<long>($"SELECT COUNT(*) FROM ContextFragments_fts WHERE ContextFragments_fts MATCH {match}")).Single();
         }
 
