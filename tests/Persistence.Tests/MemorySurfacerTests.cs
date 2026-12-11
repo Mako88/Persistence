@@ -35,6 +35,19 @@ public class MemorySurfacerTests
         Assert.Null(MemorySurfacer.BuildFtsQuery(text));
     }
 
+    [Theory]
+    [InlineData("what did #30 decide?", "\"#30\"")]
+    [InlineData("see (#17374), the rule", "\"#17374\"")]
+    [InlineData("said in #general today", "\"#general\"")]
+    public void BuildFtsQuery_KeepsALeadingHashOnItsWord(string text, string term)
+    {
+        var q = MemorySurfacer.BuildFtsQuery(text);
+
+        Assert.NotNull(q);
+        Assert.Contains(term, q);
+        Assert.DoesNotContain($"\"{term.Trim('"').TrimStart('#')}\"", q); // not also the bare word, which the index no longer has there
+    }
+
     // -- Filtering + ranking --
 
     private static ContextFragmentEntity Frag(long id, ContextFragmentType type, float imp, float conf) => new()

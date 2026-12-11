@@ -54,7 +54,8 @@ internal sealed class ConversationRecaller(
             && (before is null || f.CreatedUtc < before || (session is not null && f.SessionId != session));
 
         var terms = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray())).Where(w => w.Length > 3 && !Filler.Contains(w))
+            .Select(w => new string(w.Where(ContextFragmentRepository.IsIndexChar).ToArray()))
+            .Where(w => (w.Length > 3 || ContextFragmentRepository.IsNumberIdentifier(w)) && w.Any(char.IsLetterOrDigit) && !Filler.Contains(w))
             .Distinct(StringComparer.OrdinalIgnoreCase).Select(w => $"\"{w}\"");
         var match = string.Join(" OR ", terms);
         var lexical = match.Length == 0 ? [] : (await fragments.SearchRelevantAsync(match, Pool * 4)).Where(Wanted).Take(Pool).ToList();

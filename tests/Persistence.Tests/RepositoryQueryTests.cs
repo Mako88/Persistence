@@ -3,6 +3,7 @@ using Persistence.Data;
 using Persistence.Data.Entities;
 using Persistence.Data.Repositories;
 using Persistence.Runtime;
+using Persistence.Services;
 using Persistence.Utilities;
 
 namespace Persistence.Tests;
@@ -220,6 +221,52 @@ public sealed class RepositoryQueryTests : IAsyncLifetime
 
         Assert.NotEmpty(entries);
         Assert.Equal(AuditEventType.Created, entries[0].EventType);
+    }
+
+    private async Task<Dictionary<string, long>> SaveFragmentsAsync(params string[] contents)
+    {
+        var ctx = await contexts.GetByIdAsync(session.WorkingContextId);
+        foreach (var content in contents)
+        {
+            ctx!.AddFragment(new WeightedContextFragment
+            {
+                FragmentType = ContextFragmentType.Personal,
+                Status = ContextFragmentStatus.Active,
+                Content = content,
+                Importance = 0.5f,
+                Confidence = 0.5f,
+                Relevance = 1.0f,
+                CreatedUtc = DateTimeOffset.UtcNow,
+                LastModifiedUtc = DateTimeOffset.UtcNow,
+            });
+        }
+
+        await contexts.SaveAsync(ctx!);
+        return (await contexts.GetByIdAsync(ctx!.Id))!.ContextFragments.Values.ToDictionary(f => f.Content, f => f.Id);
+    }
+
+    // On Arden's store the query '#30' found 18 fragments as "30" and 3 as the identifier, the wanted one among the 3
+    // (room msg 1580893132210573373). Through the index as migrated and the query as recall builds it.
+    [Fact]
+    public async Task HashNumberSearchesAsOneIdentifierNotTheBareNumber()
+    {
+        var ids = await SaveFragmentsAsync(
+            "Plan or implementation: PR #30 is the plan, the build comes after review",
+            "the bench ran 30 cases in 30 minutes",
+            "fragment #300 is something else",
+            "posted in #general for the room");
+
+        var query = MemorySurfacer.BuildFtsQuery("is #30 the plan or the implementation?");
+        Assert.NotNull(query);
+        Assert.Contains("\"#30\"", query);
+
+        var hashThirty = (await fragments.SearchRelevantAsync("\"#30\"")).Select(f => f.Id).ToList();
+        Assert.Equal([ids["Plan or implementation: PR #30 is the plan, the build comes after review"]], hashThirty);
+
+        // The channel is its own token as well; the query keeps its '#', so it still finds it.
+        Assert.Contains("\"#general\"", MemorySurfacer.BuildFtsQuery("what was said in #general"));
+        Assert.Equal([ids["posted in #general for the room"]],
+            (await fragments.SearchRelevantAsync(MemorySurfacer.BuildFtsQuery("#general")!)).Select(f => f.Id));
     }
 
     [Fact]
