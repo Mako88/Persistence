@@ -9,6 +9,15 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-11 — worked-in names: a bare repository's own name, and a session's own repository
+
+**`repo_of` names a bare repository for its own folder, and a session records its own repository as worked in.**
+`/srv/persistence.git` was recorded as 'srv', and `note_worked_in` skipped the session's home project, so a session
+started in `~/work/Persistence` recorded nothing for persistence (Arden, room msg 1580954783848599574). Both matter
+for `send` routing whatever happens to recall scope. A folder that is no repository (`~/work`) still names nothing.
+The name cache moves to `repo-names.json`, since every account's `repo-of.json` holds the wrong names. Split out of
+PR #118 at Arden's request (review 6302010469).
+
 ## 2026-12-10 — pinned: what recall finds before a vector exists
 
 **Two tests pin what keyword recall does for an item that has no vector yet.** Nothing in the behaviour changed. An
