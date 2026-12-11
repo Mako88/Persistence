@@ -174,6 +174,16 @@ public class ContextFragmentRepository : EntityRepository<ContextFragmentEntity>
     /// </summary>
     public static bool IsPrefixChar(char c) => char.IsLetterOrDigit(c);
 
+    /// <summary>
+    /// What the full-text index keeps inside one token: letters, digits and '#' (migration 025), so "#30" is one token
+    /// and finds that PR, issue or fragment number rather than every "30". A query word built from text keeps the same
+    /// characters, or "#30" would search for "30" and find nothing the index has.
+    /// </summary>
+    public static bool IsIndexChar(char c) => char.IsLetterOrDigit(c) || c == '#';
+
+    /// <summary>A '#' and digits only ("#30", "#17374"): a number worth searching for however short it is.</summary>
+    public static bool IsNumberIdentifier(string word) => word.Length > 1 && word[0] == '#' && word.Skip(1).All(char.IsAsciiDigit);
+
     public async Task<(long Total, IReadOnlyDictionary<string, long> Containing)> PrefixDocumentCountsAsync(IReadOnlyCollection<string> prefixes)
     {
         var total = (await QueryAsync<long>($"SELECT COUNT(*) FROM ContextFragments")).Single();

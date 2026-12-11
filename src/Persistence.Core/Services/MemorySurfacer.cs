@@ -88,7 +88,7 @@ public partial class MemorySurfacer : IMemorySurfacer
         weight == 1.0 ? (f.Importance + f.Confidence) / 2.0 : Math.Pow((f.Importance + f.Confidence) / 2.0, weight);
 
     /// <summary>
-    /// Turns free text into an FTS5 match expression: distinct salient terms (≥3 chars, not stop-words,
+    /// Turns free text into an FTS5 match expression: distinct salient terms (≥3 chars or a #number, not stop-words,
     /// most-frequent first), each quoted and OR'd. Null when there's nothing searchable. Internal for tests.
     /// </summary>
     internal static string? BuildFtsQuery(string? text)
@@ -110,8 +110,11 @@ public partial class MemorySurfacer : IMemorySurfacer
         return terms.Count == 0 ? null : string.Join(" OR ", terms.Select(t => $"\"{t}\""));
     }
 
-    // A word starting with a letter, ≥3 chars total (drops pure numbers, punctuation, and tiny tokens).
-    [GeneratedRegex(@"[A-Za-z][A-Za-z0-9]{2,}")]
+    // A word starting with a letter, ≥3 chars total (drops pure numbers, punctuation, and tiny tokens). A '#' leading
+    // a whole word stays on it, as the index keeps it (migration 025): "#30" is a PR, issue or fragment number, one
+    // token that finds that number rather than every "30", and "#general" is the channel. A '#' glued after a word
+    // ("C#", "PR#30") is one index token this does not rebuild; it reads the words around it, as before.
+    [GeneratedRegex(@"(?<![\p{L}\p{N}#])#(?:[0-9]+|[A-Za-z][A-Za-z0-9]{2,})(?![\p{L}\p{N}#])|[A-Za-z][A-Za-z0-9]{2,}")]
     private static partial Regex TermRegex();
 
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
