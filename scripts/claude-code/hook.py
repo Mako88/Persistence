@@ -584,6 +584,13 @@ def project_name(name):
     return re.sub(r"\s+", "-", name.strip().lower())
 
 
+def repo_name(common):
+    """A repository's project name from its git common dir: a checkout's .git is named for the folder holding it, a
+    bare repository for its own folder less ".git" (/srv/persistence.git was recorded as 'srv', Arden 2026-12-11)."""
+    common = Path(common)
+    return project_name(common.parent.name if common.name == ".git" else common.name.removesuffix(".git"))
+
+
 def project(event):
     """The project a session is in: its repository's name (the main checkout's, from a worktree too),
     else its folder's. Fragments tagged project/<name> come into the core only for that project."""
@@ -592,7 +599,7 @@ def project(event):
         common = subprocess.run(creationflags=NO_WINDOW, args=["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=cwd,
                                 capture_output=True, text=True, timeout=10)
         if common.returncode == 0 and common.stdout.strip():
-            return project_name(Path(common.stdout.strip()).parent.name)
+            return repo_name(common.stdout.strip())
     except (OSError, subprocess.SubprocessError):
         pass
     # A home folder is no project: fragments added from there were filed under "project/john" (2026-11-09).
@@ -615,7 +622,7 @@ def repo_of(path):
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
     key = str(folder)
-    cache_path = STATE / "repo-of.json"
+    cache_path = STATE / "repo-names.json"   # not repo-of.json, which holds bare repositories under the wrong name
     try:
         cache = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -625,7 +632,7 @@ def repo_of(path):
     try:
         common = subprocess.run(creationflags=NO_WINDOW, args=["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
                                 cwd=key, capture_output=True, text=True, timeout=10)
-        name = project_name(Path(common.stdout.strip()).parent.name) if common.returncode == 0 and common.stdout.strip() else ""
+        name = repo_name(common.stdout.strip()) if common.returncode == 0 and common.stdout.strip() else ""
     except (OSError, subprocess.SubprocessError):
         return ""
     cache[key] = name
@@ -637,7 +644,7 @@ def repo_of(path):
 
 
 def note_worked_in(event):
-    """PreToolUse: the projects this session's tool calls reach outside its own folder, with when, so a message sent to
+    """PreToolUse: the projects this session's tool calls reach, and its own folder's if a repository, with when, so a message sent to
     one of them (`send`) reaches the session doing that work. The Minecraft mods were built from a session in the
     pawsitivity folder, and three messages for minecraft-mods waited for a session there that never came (2026-11-10)."""
     tool_input = event.get("tool_input") or {}
@@ -645,10 +652,11 @@ def note_worked_in(event):
     command = tool_input.get("command")
     if isinstance(command, str):
         found += [a or b for a, b in PATH_LIKE.findall(command)]
-    if not found:
-        return
-    home = project(event)
-    names = {n for n in (repo_of(f) for f in found[:20] if f) if n and n != home}
+    # Its own folder too, when that is a repository: a session started in ~/work/Persistence recorded nothing for
+    # persistence, so the account-wide union a room wake reads missed it (Arden, 2026-12-11). A folder that is no
+    # repository (~/work) names nothing, as before.
+    cwd = event.get("cwd")
+    names = {n for n in (repo_of(f) for f in [*found[:20], *([cwd] if cwd else [])] if f) if n}
     if not names:
         return
     path = STATE / f"{event.get('session_id', 'unknown')}.worked-in"
@@ -662,7 +670,7 @@ def note_worked_in(event):
 
 
 def worked_in(event, hours=WORKED_IN_HOURS):
-    """The projects outside its own that this session worked in within the last `hours`."""
+    """The projects this session worked in within the last `hours` (its own repository too, since 2026-12-11)."""
     try:
         worked = json.loads((STATE / f"{event.get('session_id', 'unknown')}.worked-in").read_text(encoding="utf-8"))
     except (OSError, ValueError):
