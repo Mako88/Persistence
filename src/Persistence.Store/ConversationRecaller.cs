@@ -105,7 +105,6 @@ internal sealed class ConversationRecaller(
         return Fuse(lexical.Where(f => agreed.Contains(f.Id)).ToList(), semantic.Where(f => agreed.Contains(f.Id)).ToList(), count);
     }
 
-    /// <summary>Words in nearly every message, which match acknowledgements, not what a message is about.</summary>
     /// <summary>
     /// The full-text query for <paramref name="text"/>: its words of four letters or more, or a '#' number however short
     /// ("#30"), each kept with the characters the index keeps in a token (<see cref="ContextFragmentRepository.IsIndexChar"/>),
@@ -117,6 +116,7 @@ internal sealed class ConversationRecaller(
         .Where(w => (w.Length > 3 || ContextFragmentRepository.IsNumberIdentifier(w)) && w.Any(char.IsLetterOrDigit) && !Filler.Contains(w))
         .Distinct(StringComparer.OrdinalIgnoreCase).Select(w => $"\"{w}\""));
 
+    /// <summary>Words in nearly every message, which match acknowledgements, not what a message is about.</summary>
     private static readonly HashSet<string> Filler = new(StringComparer.OrdinalIgnoreCase)
     {
         "sounds", "good", "great", "thanks", "thank", "okay", "yeah", "cool", "awesome", "perfect", "nice", "sure",

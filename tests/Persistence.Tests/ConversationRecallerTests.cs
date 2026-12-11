@@ -19,8 +19,8 @@ public class ConversationRecallerTests
     }
 
     [Fact]
-    public void BuildMatch_LeavesOutShortWordsAndALoneHash()
+    public void BuildMatch_LeavesOutShortWordsAndHashesAlone()
     {
-        Assert.Equal("", ConversationRecaller.BuildMatch("so # it is #a ok"));
+        Assert.Equal("", ConversationRecaller.BuildMatch("so # it is #a ok ####"));
     }
 }
