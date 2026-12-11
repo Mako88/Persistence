@@ -707,16 +707,25 @@ public sealed class FragmentStoreTests : IDisposable
         // utterance recall is an OR over any non-filler word, so "let a pending utterance through on its words" alone
         // would admit any 80+ char utterance that shares one ordinary word: the "Sounds good!" case the intersection
         // stopped. Here "deploy" is common (in many utterances) and is the only word the pending one shares with the
-        // question. It must stay out whatever the pending rule becomes. Green today (the intersection drops every pending
-        // utterance); a rule weaker than the design's (a rare shared term) turns it red. Mutation-checked: returning
-        // Fuse(lexical, semantic, count) in place of the intersection turns this red.
+        // question. It must stay out whatever the pending rule becomes. The common lines are 80+ characters, so "deploy"
+        // is common whether rarity is counted over every utterance or only the 80+ ones recall keeps (Arden, PR #112
+        // review: with those lines under 80 characters, a count over the 80+ ones saw "deploy" once, in this utterance,
+        // and would have let it in). Green today (the intersection drops every pending utterance); a rule weaker than the
+        // design's (a rare shared term) turns it red. Mutation-checked, each red at the last assert: returning
+        // Fuse(lexical, semantic, count) in place of the intersection, and the naive agreed ∪ (lexical ∩ pending).
         var lines = Enumerable.Range(0, 12).Select(i =>
-            $$$"""{"type":"user","uuid":"c{{{i}}}","timestamp":"2026-11-07T01:{{{i:00}}}:00Z","message":{"role":"user","content":"deploy number {{{i}}} went out"}}""").ToList();
+            $$$"""{"type":"user","uuid":"c{{{i}}}","timestamp":"2026-11-07T01:{{{i:00}}}:00Z","message":{"role":"user","content":"deploy number {{{i}}} went out from the build box this morning and the room bridge came back up cleanly afterwards"}}""").ToList();
         lines.Add("""{"type":"user","uuid":"u1","timestamp":"2026-11-07T01:30:00Z","message":{"role":"user","content":"the checkpoint resumes when the game closes, said long ago, before the card was ever shared"}}""");
         File.WriteAllLines(transcript, lines);
         var store = await OpenAsync(embedder: new WordsEmbedder { RefuseOverChars = 150 });
         await store.KeepConversationAsync(transcript, "John");
-        await store.RecallAsync("warm the vectors", 3, [], said: 3); // the short ones and the first long one are embedded
+        await store.RecallAsync("warm the vectors", 3, [], said: 3); // all 13 are 80-150 characters, so all are embedded
+        var commons = (await store.SearchAsync("cleanly", 20)).ToList();
+        Assert.Equal(12, commons.Count);
+        foreach (var common in commons)
+        {
+            Assert.Equal(1, await VectorCountAsync(common.Id)); // agreed, not pending: only u2 is left for the pending rule
+        }
 
         File.AppendAllLines(transcript, [
             $$$"""{"type":"user","uuid":"u2","timestamp":"2026-11-07T02:00:00Z","message":{"role":"user","content":"before the deploy I moved the chairs around the kitchen and watered every plant on the balcony {{{new string('w', 80)}}}"}}""",
@@ -724,7 +733,8 @@ public sealed class FragmentStoreTests : IDisposable
         await store.KeepConversationAsync(transcript, "John");
         var pending = (await store.SearchAsync("chairs", 5)).Single();
 
-        var recalled = await store.RecallAsync("did the quokka deploy finish?", 3, [], said: 3);
+        // More slots than common lines: the 12 agreed ones cannot crowd it out, so only the pending rule keeps it out.
+        var recalled = await store.RecallAsync("did the quokka deploy finish?", 3, [], said: 20);
 
         Assert.Equal(0, await VectorCountAsync(pending.Id)); // pending, as under a background embedder
         Assert.DoesNotContain("past utterances", recalled.PathWhy ?? ""); // meaning ran for the utterances
