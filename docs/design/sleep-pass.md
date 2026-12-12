@@ -28,7 +28,10 @@ keeping the change **visible, reversible and bounded**, and about keeping the **
    working notes, and anything touched in the last 7 days (still live, and the session that wrote it may not have
    finished with it).
 3. **Identity fragments are proposed, not changed.** The pass may write a proposal for one, but the change
-   waits for a waking session to accept it. Who I am should be revised awake.
+   waits for a waking session to accept it. Who I am should be revised awake. **Relational fragments too**
+   (2026-12-11): promises, permissions and rulings agreed with people stay heavy and change with the person, so
+   the pass proposes a change to one and doesn't make it (Statekeeper's 2026-12-08 audit: its nightly
+   consolidation reworded 252 of its owner's decisions, dropping a "not" or an "or stop").
 4. **Distilling keeps the why.** What goes is the narrative of the work: commands, ids, paths, timings, who ran
    what, intermediate wrong turns already corrected. What stays is the decision, the **reason for it**, the
    condition under which it would change, and who it came from. If the reason can't be told apart from the
@@ -67,7 +70,7 @@ keeping the change **visible, reversible and bounded**, and about keeping the **
 > - Never-used fragments: decide on content. Leave it, tag it recall-only, or propose archiving with a content
 >   reason. Never archive because it went unused.
 > - Don't touch protected fragments, utterances, working notes, anything from the last 7 days, or anything an
->   earlier sleep pass already distilled. For Identity fragments, write a proposal, don't supersede.
+>   earlier sleep pass already distilled. For Identity and Relational fragments, write a proposal, don't supersede.
 > - Never `forget`.
 >
 > End by adding one Summary fragment, "Sleep pass, <date>", listing `#old → #new: what was dropped` for every

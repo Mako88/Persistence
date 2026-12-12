@@ -309,6 +309,75 @@ public sealed class FragmentStoreTests : IDisposable
         Assert.Equal(ContextFragmentStatus.Active, (await store.GetAsync(who.Id)).Status);
     }
 
+    /// <summary>A settled ruling with someone, two settled Personal views, and the clock a week on: a pass's material.</summary>
+    private async Task<(FragmentStore Store, ContextFragmentEntity Ruling, ContextFragmentEntity View, ContextFragmentEntity Other)> SettledRulingAsync()
+    {
+        var store = await OpenAsync();
+        await store.RefreshTagPathsAsync();
+        var ruling = await store.AddAsync("Relational", "Once another self approved, we merge; not before.", null, 0.9f, null, [], false);
+        var view = await store.AddAsync("Personal", "Port 8095 is the tunnel's; the rule: check it before binding.", null, 0.5f, null, [], false);
+        var other = await store.AddAsync("Personal", "Backups go in backups/peers before any migration.", null, 0.5f, null, [], false);
+        store.Now = () => DateTimeOffset.UtcNow + TimeSpan.FromDays(8);
+        return (store, ruling, view, other);
+    }
+
+    [Fact]
+    public async Task The_sleep_list_marks_a_settled_Relational_fragment_propose_only_and_the_pass_is_told()
+    {
+        var (store, ruling, _, _) = await SettledRulingAsync();
+
+        Assert.Contains($"- #{ruling.Id} [Relational: propose only] (", await store.SleepListAsync(10, 25, sample: 8));
+        Assert.Contains("Identity and Relational fragments", await store.SleepBeginAsync(propose: false, max: 12, hours: 4));
+    }
+
+    [Fact]
+    public async Task A_sleep_pass_refuses_to_supersede_merge_retag_or_split_a_settled_Relational_fragment()
+    {
+        var (store, ruling, view, _) = await SettledRulingAsync();
+        await store.SleepBeginAsync(propose: false, max: 12, hours: 4);
+
+        var settled = $"#{ruling.Id} is a Relational fragment: promises, permissions and rulings with people are revised awake. Propose the change in the pass's record.";
+        Assert.Equal(settled, (await Assert.ThrowsAsync<RefusedException>(() => store.SupersedeAsync([ruling.Id], "We merge.", null, null, null, [], "tidy"))).Message);
+        Assert.Equal(settled, (await Assert.ThrowsAsync<RefusedException>(() => store.SupersedeAsync([view.Id, ruling.Id], "Merged.", null, null, null, [], "one view"))).Message);
+        Assert.Equal(settled, (await Assert.ThrowsAsync<RefusedException>(() => store.EditAsync(ruling.Id, null, null, null, null, null, [FragmentStore.RecallOnlyTag]))).Message);
+        Assert.Equal(settled, (await Assert.ThrowsAsync<RefusedException>(() => store.SplitAsync(ruling.Id, ["Once another self approved, we merge.", "Not before."], "two views"))).Message);
+
+        Assert.Contains("no changes", (await store.SleepEndAsync("Proposed one change to a ruling.")).Content);
+        Assert.Equal(ContextFragmentStatus.Active, (await store.GetAsync(ruling.Id)).Status);
+        Assert.Equal(ContextFragmentStatus.Active, (await store.GetAsync(view.Id)).Status);
+    }
+
+    [Fact]
+    public async Task A_sleep_pass_refuses_to_add_or_write_a_Relational_fragment_even_as_mail()
+    {
+        var (store, _, view, _) = await SettledRulingAsync();
+        await store.SleepBeginAsync(propose: false, max: 12, hours: 4);
+
+        const string added = "A sleep pass doesn't add to promises, permissions and rulings with people: propose the Relational fragment in the pass's record.";
+        Assert.Equal(added, (await Assert.ThrowsAsync<RefusedException>(() => store.AddAsync("Relational", "John said yes to it.", null, 0.5f, null, [], false))).Message);
+        Assert.Equal(added, (await Assert.ThrowsAsync<RefusedException>(() => store.AddAsync("Relational", "A ruling, slipped in as mail.", null, 0.5f, null, ["inbox/work"], false))).Message);
+        Assert.Equal(
+            "A sleep pass doesn't write promises, permissions and rulings with people: propose the Relational fragment in the pass's record.",
+            (await Assert.ThrowsAsync<RefusedException>(() => store.SupersedeAsync([view.Id], "Port 8095 is John's to give.", null, null, null, [], "retype", "Relational"))).Message);
+
+        Assert.Contains("no changes", (await store.SleepEndAsync("Proposed a ruling.")).Content);
+        Assert.Equal(ContextFragmentStatus.Active, (await store.GetAsync(view.Id)).Status);
+    }
+
+    [Fact]
+    public async Task A_sleep_pass_still_changes_a_settled_Personal_view_and_a_waking_session_a_Relational_one()
+    {
+        var (store, ruling, _, other) = await SettledRulingAsync();
+        await store.SleepBeginAsync(propose: false, max: 12, hours: 4);
+        var distilled = await store.SupersedeAsync([other.Id], "A backup before any migration.", null, null, null, [], "dropped the path");
+        Assert.Equal(distilled.Id, (await store.GetAsync(other.Id)).SupersededById);
+        Assert.Contains("1 changes", (await store.SleepEndAsync("Distilled one.")).Content);
+
+        var revised = await store.SupersedeAsync([ruling.Id], "Once another self approved, we merge, and say so in the room.", null, null, null, [], "John and I agreed");
+        Assert.Equal(ContextFragmentType.Relational, revised.FragmentType);
+        Assert.Equal(revised.Id, (await store.GetAsync(ruling.Id)).SupersededById);
+    }
+
     [Fact]
     public async Task A_proposing_pass_changes_nothing_and_a_live_fragment_is_left_alone()
     {

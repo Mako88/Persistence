@@ -2827,7 +2827,7 @@ The worklist follows. Work through it in this order:
    it `edit <id> --tag recall-only` (out of the core, still recalled), or propose archiving it with a reason
    about what it says. Never because it went unused: that measures recall, not the fragment.
 
-Identity fragments: propose, don't change. Don't forget anything, don't archive, don't write the working note.
+Identity and Relational fragments: propose, don't change. Don't forget anything, don't archive, don't write the working note.
 
 A state that has ended ("waiting on X", "PR holds for Y", then X happened): you don't close it, the store refuses.
 Draft the close as a proposal, and only when you can check its ended-by yourself: the commit is on the named
