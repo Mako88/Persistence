@@ -11,13 +11,28 @@ namespace Persistence.Api.Tests;
 /// it the way the live manual testing did: submit local-peer input, fetch the prompt parked
 /// for the remote peer, answer it in the tagged format, and read back the conversation events.
 ///
-/// Each fixture instance gets its own database (via the PERSISTENCE_DATABASEPATH override) so tests
-/// don't share state.
+/// Each fixture instance gets its own temporary directory holding its database (via the
+/// PERSISTENCE_DATABASEPATH override) and a workspace (PERSISTENCE_CONTAINER_WORKINGDIR), so tests
+/// don't share state. The workspace matters because a turn that captures abnormal output writes it to
+/// the workspace, falling back to the shared temp dir when there is none; without it, every run left
+/// files in $TMPDIR/persistence-abnormal-output. Disposing deletes the whole directory.
 /// </summary>
 public sealed class ApiTestFixture : WebApplicationFactory<Program>
 {
-    private readonly string dbPath = Path.Combine(
-        Path.GetTempPath(), $"persistence-api-test-{Guid.NewGuid():N}.db");
+    private readonly string root;
+    private readonly string dbPath;
+    private readonly string workspace;
+
+    public ApiTestFixture()
+    {
+        root = Path.Combine(Path.GetTempPath(), $"persistence-api-test-{Guid.NewGuid():N}");
+        workspace = Path.Combine(root, "workspace");
+        Directory.CreateDirectory(workspace);
+        dbPath = Path.Combine(root, "persistence.db");
+    }
+
+    /// <summary>This fixture's workspace: where abnormal output lands instead of the shared temp dir.</summary>
+    public string Workspace => workspace;
 
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
@@ -31,6 +46,7 @@ public sealed class ApiTestFixture : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("PERSISTENCE_UIMODE", "Api");
         Environment.SetEnvironmentVariable("PERSISTENCE_RESPONSEFORMAT", "Tagged");
         Environment.SetEnvironmentVariable("PERSISTENCE_STREAMING", "false");
+        Environment.SetEnvironmentVariable("PERSISTENCE_CONTAINER_WORKINGDIR", workspace);
         return base.CreateHost(builder);
     }
 
@@ -262,9 +278,10 @@ public sealed class ApiTestFixture : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("PERSISTENCE_UIMODE", null);
         Environment.SetEnvironmentVariable("PERSISTENCE_RESPONSEFORMAT", null);
         Environment.SetEnvironmentVariable("PERSISTENCE_STREAMING", null);
-        if (File.Exists(dbPath))
+        Environment.SetEnvironmentVariable("PERSISTENCE_CONTAINER_WORKINGDIR", null);
+        if (Directory.Exists(root))
         {
-            try { File.Delete(dbPath); } catch { /* best effort */ }
+            try { Directory.Delete(root, recursive: true); } catch { /* best effort */ }
         }
     }
 
