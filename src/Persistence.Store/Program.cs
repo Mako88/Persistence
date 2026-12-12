@@ -16,6 +16,9 @@ const string Usage = """
           [--state]                          the whole fragment is a present state ("waiting on X"): it can be
                                             closed with only a --reason. Write a wait as its own --state fragment
                                             rather than tacking it onto an event report
+                                            after saving, add names a near view and a "(Lint: ...)": time words with
+                                            no date in the text, or wording that reads like a change of mind (and what
+                                            it may replace). A warning only: the fragment is kept as written
       edit <id> [--type] [--content <text|->] [--summary] [--importance] [--confidence] [--tag <a/b>]... [--untag <a/b>]...
       supersede <id>[,<id>...] --content <text|-> [--reason <text>] [--type] [--summary] [--importance] [--confidence] [--tag <a/b>]...
       split <id> --content <part> --content <part>... [--reason <text>]   one catch-all into several, each part a fragment
@@ -289,12 +292,22 @@ static async Task<int> Run(CommandLine line, FragmentStore store)
             // Saved first, so nothing is lost; then the nearest existing view is named, with the merge ready.
             // Duplication is how a store comes to disagree with itself (two fragments, one stale), and the
             // moment to notice is now, while the writer still has both in mind.
-            if (!line.Has("json") && await store.NearestAsync(fresh.Content, fresh.Id) is { } near)
+            if (!line.Has("json"))
             {
-                Console.WriteLine($"(Near #{near.Fragment.Id} by {near.By}, {near.Score:0.00}: "
-                    + $"{FragmentStore.Render(near.Fragment, maxContent: 240).Split('\n', 2)[1].ReplaceLineEndings(" ")}\n"
-                    + $" If it is the same view: `supersede {near.Fragment.Id},{fresh.Id} --content <the one view>` merges them; "
-                    + $"`forget {fresh.Id}` if this was a slip.)");
+                var near = await store.NearestAsync(fresh.Content, fresh.Id);
+                if (near is not null)
+                {
+                    Console.WriteLine($"(Near #{near.Fragment.Id} by {near.By}, {near.Score:0.00}: "
+                        + $"{FragmentStore.OneLine(near.Fragment, 240)}\n"
+                        + $" If it is the same view: `supersede {near.Fragment.Id},{fresh.Id} --content <the one view>` merges them; "
+                        + $"`forget {fresh.Id}` if this was a slip.)");
+                }
+
+                // Then the stale-wording lint: a warning only, the fragment already saved as written (FragmentStore.Lint.cs).
+                if (await store.LintAsync(fresh, near?.Fragment.Id, line.Has("state")) is { } lint)
+                {
+                    Console.WriteLine(lint);
+                }
             }
 
             break;

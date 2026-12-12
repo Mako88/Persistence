@@ -9,6 +9,17 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-11 — `add` lints stale wording, warning only
+
+**After saving, `add` prints at most one "(Lint: ...)" line: time-relative words in a text with no date or time
+anywhere, and wording that reads like a changed view.** Unmarked supersession and present-state text that outlives its
+moment are the store's main staleness cause. Statekeeper refuses such writes; this only warns (borrow 4 from
+Statekeeper, agreed with Ember 2026-12-03), because our records hold history and authorship stays with the writer. The
+fragment is always saved as written. The time words are narrow, with Statekeeper's narrowing (9ece3e9): "today's" is a
+value, and "until" counts only for a period, an awaited event or after a suspended state. A change of mind names the
+nearest authored fragment at a lower bar than the Near notice (cosine 0.70, word overlap 0.35) and offers `supersede`.
+Silent under `--json`; a `--state` fragment skips the time check. Detection in `FragmentStore.Lint.cs`.
+
 ## 2026-12-11 — sleep: Relational fragments are propose-only, like Identity
 
 **A sleep pass may propose a change to a Relational fragment but not make it.** Relational fragments hold promises,
