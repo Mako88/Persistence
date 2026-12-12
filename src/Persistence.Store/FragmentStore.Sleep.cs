@@ -10,6 +10,7 @@ namespace Persistence.Store;
 /// hold itself to (Arden, 2026-11-09), so the prompt is not the only thing keeping them: while a pass is open the
 /// store refuses forgetting, archiving and edits in place, keeps the pass to what has settled, caps its changes,
 /// tags what it distills, and logs every change in the pass's record, so the morning can read and undo the night.
+/// Some kinds of fragment it may only propose a change to (<see cref="ProposeOnly"/>).
 /// </summary>
 internal sealed partial class FragmentStore
 {
@@ -30,6 +31,32 @@ internal sealed partial class FragmentStore
 
     /// <summary>The store's clock, for the pass's limits; a test moves it forward a week rather than backdating rows.</summary>
     public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>A propose-only kind, for its refusals: "#id is {Fragment}: {Holds} {Is} revised awake."</summary>
+    private sealed record ProposeOnlyKind(string Fragment, string Holds, string Is);
+
+    /// <summary>
+    /// The kinds of fragment a pass may propose a change to but not make: it doesn't supersede, retag, add or write
+    /// one. Who I am is revised awake. So are promises, permissions and rulings agreed with people (e.g. "once
+    /// another self approved, we merge"), which stay heavy and change with the person (Arden's identity fragment).
+    /// Statekeeper's 2026-12-08 audit found its nightly consolidation had reworded 252 of its owner's decisions,
+    /// dropping a "not" or an "or stop"; a pass here supersedes, so the original is kept, but a ruling made with
+    /// someone is still revised awake.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<ContextFragmentType, ProposeOnlyKind> ProposeOnly = new Dictionary<ContextFragmentType, ProposeOnlyKind>
+    {
+        [ContextFragmentType.Identity] = new("an Identity fragment", "who I am", "is"),
+        [ContextFragmentType.Relational] = new("a Relational fragment", "promises, permissions and rulings with people", "are"),
+    };
+
+    /// <summary>Refuses a pass's adding (<paramref name="verb"/> "add to") or writing (by supersede's type) a fragment of a propose-only kind.</summary>
+    private static void WritableAsleepOrRefuse(ContextFragmentType type, string verb)
+    {
+        if (ProposeOnly.TryGetValue(type, out var kind))
+        {
+            throw new RefusedException($"A sleep pass doesn't {verb} {kind.Holds}: propose the {type} fragment in the pass's record.");
+        }
+    }
 
     /// <summary>The commands a pass may not run at all, each with why: they change a fragment in a way the morning can't read back.</summary>
     private static readonly IReadOnlyDictionary<string, string> RefusedAsleep = new Dictionary<string, string>
@@ -105,7 +132,7 @@ internal sealed partial class FragmentStore
                 ? "It proposes only: add, supersede and edit are refused; write each change you would make in the record, as a command a waking session can run."
                 : $"It may make {max} changes: supersede, add, and `edit <id> --tag recall-only`.")
             + " Not forget, archive, note, or any edit in place. Fragments written or changed in the last "
-            + $"{Settled.Days} days, Identity fragments, and earlier passes' records are left alone; a fragment a pass "
+            + $"{Settled.Days} days, {string.Join(" and ", ProposeOnly.Keys)} fragments (propose a change to one in the record), and earlier passes' records are left alone; a fragment a pass "
             + "already distilled may be merged, not distilled again. `sleep-end --content <the record>` closes it.";
     }
 
@@ -196,12 +223,12 @@ internal sealed partial class FragmentStore
             : pass;
     }
 
-    /// <summary>Refuses a fragment the pass may not change: who I am, what is still live, or a pass's own record.</summary>
+    /// <summary>Refuses a fragment the pass may not change: a propose-only kind (<see cref="ProposeOnly"/>), what is still live, or a pass's own record.</summary>
     private void SettledOrRefuse(ContextFragmentEntity f)
     {
-        if (f.FragmentType == ContextFragmentType.Identity)
+        if (ProposeOnly.TryGetValue(f.FragmentType, out var kind))
         {
-            throw new RefusedException($"#{f.Id} is an Identity fragment: who I am is revised awake. Propose the change in the pass's record.");
+            throw new RefusedException($"#{f.Id} is {kind.Fragment}: {kind.Holds} {kind.Is} revised awake. Propose the change in the pass's record.");
         }
 
         if (f.Tags.Any(t => HasPath(t, SleepPassTag)))
@@ -253,13 +280,13 @@ internal sealed partial class FragmentStore
             }
             catch (RefusedException)
             {
-                // Identity stays on the list, marked: the pass may propose a change to it.
-                return f.FragmentType == ContextFragmentType.Identity && Now() - f.LastModifiedUtc >= Settled;
+                // A propose-only kind stays on the list, marked: the pass may propose a change to it.
+                return ProposeOnly.ContainsKey(f.FragmentType) && Now() - f.LastModifiedUtc >= Settled;
             }
         }
 
         string Mark(ContextFragmentEntity f) =>
-            f.FragmentType == ContextFragmentType.Identity ? " [Identity: propose only]"
+            ProposeOnly.ContainsKey(f.FragmentType) ? $" [{f.FragmentType}: propose only]"
             : f.Tags.Any(t => HasPath(t, SleepDistilledTag)) ? " [distilled already: merge only]" : "";
 
         var text = new StringBuilder();

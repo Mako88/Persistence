@@ -177,12 +177,12 @@ internal sealed partial class FragmentStore(
                 $"'{typeName}' is not a type a peer authors; use one of {string.Join(", ", FragmentTypeRules.Authorable)}.");
         }
 
-        // A sleep pass may add what the day's conversation earned, but who I am is revised awake.
-        // A message between sessions isn't curation: it is sent through a pass, uncounted.
-        var pass = IsMessage(tagPaths) && type != ContextFragmentType.Identity ? null : await AsleepAsync();
-        if (pass is not null && type == ContextFragmentType.Identity)
+        // A sleep pass may add what the day's conversation earned, but not a propose-only kind (who I am, rulings
+        // with people). A message between sessions isn't curation: it is sent through a pass, uncounted.
+        var pass = IsMessage(tagPaths) && !ProposeOnly.ContainsKey(type) ? null : await AsleepAsync();
+        if (pass is not null)
         {
-            throw new RefusedException("A sleep pass doesn't add to who I am: propose the Identity fragment in the pass's record.");
+            WritableAsleepOrRefuse(type, "add to");
         }
 
         var fragment = new ContextFragmentEntity
@@ -310,7 +310,7 @@ internal sealed partial class FragmentStore(
             old.Add(fragment);
         }
 
-        // A sleep pass: only what has settled, never who I am, and never a distillation distilled again (the reason
+        // A sleep pass: only what has settled, never a propose-only kind (who I am, rulings with people), and never a distillation distilled again (the reason
         // goes first under repeated compression, because it looks like elaboration once its need is forgotten).
         var pass = await AsleepAsync();
         if (pass is not null)
@@ -321,9 +321,9 @@ internal sealed partial class FragmentStore(
                 throw new RefusedException($"#{single.Id} is already a sleep pass's distillation: merge it with another view, or propose the change for a waking session.");
             }
 
-            if (type == ContextFragmentType.Identity)
+            if (type is { } written)
             {
-                throw new RefusedException("A sleep pass doesn't write who I am: propose the Identity fragment in the pass's record.");
+                WritableAsleepOrRefuse(written, "write");
             }
         }
 
