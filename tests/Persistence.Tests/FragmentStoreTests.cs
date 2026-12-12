@@ -1017,7 +1017,7 @@ public sealed class FragmentStoreTests : IDisposable
     private static readonly string LongText = string.Join(' ', Enumerable.Range(0, 400).Select(i => $"word{i:D4}"));
 
     /// <summary>A bag of words hashed into 256 dimensions: the same words give the same vector, other words a distant one.</summary>
-    private sealed class WordsEmbedder : Persistence.Services.IEmbeddingClient
+    internal sealed class WordsEmbedder : Persistence.Services.IEmbeddingClient
     {
         public int RefuseOverChars { get; init; }
         public string? ThrowOn { get; init; }
