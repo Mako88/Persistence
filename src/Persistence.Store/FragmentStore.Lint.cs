@@ -136,10 +136,13 @@ internal sealed partial class FragmentStore
         {
             var nearest = (await NearestAsync(fresh.Content, fresh.Id, 1)).FirstOrDefault(n => n.Score >= (n.By == "meaning" ? ChangeOfMindCosine : ChangeOfMindOverlap));
             var id = nearest?.Fragment.Id;
+            // The merge form, as the Near notice gives it: this fragment is already saved, so superseding the old one
+            // alone would leave this one beside the successor as a second copy of the new view.
             parts.Add(nearest is null
-                ? "this reads like a change of mind; `supersede <id> --content -` is the way to mark what it replaces, so the old view stays one `show` away; kept as written."
+                ? $"this reads like a change of mind; `supersede <old>,{fresh.Id} --content <the one view>` is the way to mark what it replaces, "
+                    + "so the old view stays one `show` away; kept as written."
                 : $"this reads like a change of mind. If it replaces #{id} ({(id == namedNear ? "named above" : OneLine(nearest.Fragment, LintPreviewChars))}), "
-                    + $"`supersede {id} --content -` keeps the old view one `show` away; kept as written.");
+                    + $"`supersede {id},{fresh.Id} --content <the one view>` keeps the old view one `show` away; kept as written.");
         }
 
         if (!isState && UndatedRelativeWords(fresh.Content) is { Count: > 0 } words)

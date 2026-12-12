@@ -144,11 +144,32 @@ public sealed class StaleLintTests : IDisposable
         var lint = await store.LintAsync(fresh, null, isState: false);
         Assert.NotNull(lint);
         Assert.Contains($"If it replaces #{old.Id} (The nightly backup copies", lint);
-        Assert.Contains($"`supersede {old.Id} --content -`", lint);
+        Assert.Contains($"`supersede {old.Id},{fresh.Id} --content <the one view>`", lint);
         Assert.Contains("kept as written", lint);
 
         // Already named by the Near notice: referred to, not previewed again.
         Assert.Contains($"If it replaces #{old.Id} (named above)", await store.LintAsync(fresh, old.Id, isState: false));
+    }
+
+    [Fact]
+    public async Task The_supersede_hint_names_the_new_fragment_too_so_it_is_not_left_as_a_second_copy()
+    {
+        // The new fragment is saved before the lint runs: `supersede <old>` alone would leave it beside the successor.
+        // Both forms, with a match and without one, must merge it in, as the Near notice's hint does, on one line.
+        var store = await OpenAsync();
+        var old = await store.AddAsync("Personal", "The nightly backup copies the whole store to the shared drive at three and keeps seven days of copies.", null, null, null, [], false);
+        var fresh = await store.AddAsync("Personal", "The backup no longer uses the shared drive; offsite storage keeps a month of snapshots instead.", null, null, null, [], false);
+        var matched = await store.LintAsync(fresh, null, isState: false);
+        Assert.NotNull(matched);
+        Assert.Matches($@"`supersede {old.Id},{fresh.Id} --content [^`]+`", matched);
+        Assert.DoesNotContain($"`supersede {old.Id} ", matched);
+        Assert.DoesNotContain('\n', matched);
+
+        var lone = await store.AddAsync("Personal", "2026-12-11: the garden hose no longer leaks at the coupling.", null, null, null, [], false);
+        var unmatched = await store.LintAsync(lone, null, isState: false);
+        Assert.NotNull(unmatched);
+        Assert.Matches($@"`supersede <old>,{lone.Id} --content [^`]+`", unmatched);
+        Assert.DoesNotContain('\n', unmatched);
     }
 
     [Fact]
@@ -158,7 +179,7 @@ public sealed class StaleLintTests : IDisposable
         await store.AddAsync("Personal", "The garden hose on the north wall leaks at the coupling above forty psi.", null, null, null, [], false);
         var fresh = await store.AddAsync("Personal", "2026-12-11: the recall floor no longer cuts at a fixed score for the core check.", null, null, null, [], false);
         var lint = await store.LintAsync(fresh, null, isState: false);
-        Assert.Equal("(Lint: this reads like a change of mind; `supersede <id> --content -` is the way to mark what it replaces, "
+        Assert.Equal($"(Lint: this reads like a change of mind; `supersede <old>,{fresh.Id} --content <the one view>` is the way to mark what it replaces, "
             + "so the old view stays one `show` away; kept as written.)", lint);
     }
 
@@ -176,7 +197,7 @@ public sealed class StaleLintTests : IDisposable
         Assert.True(run.Code == 0, run.Err);
         Assert.DoesNotContain("(Near #", run.Out);
         Assert.Contains("(Lint: this reads like a change of mind. If it replaces #1 (The nightly backup copies", run.Out);
-        Assert.Contains("`supersede 1 --content -`", run.Out);
+        Assert.Contains("`supersede 1,2 --content <the one view>` keeps the old view", run.Out);
 
         var undated = await CliAsync("add", "--type", "Personal", "--content", "The deploy goes out tomorrow.");
         Assert.True(undated.Code == 0, undated.Err);
