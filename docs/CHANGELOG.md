@@ -9,6 +9,20 @@ work lives in [TODO.md](TODO.md); the *why* behind big choices lives in [adr/](a
 remembering, a behaviour or config change). Skip purely mechanical commits (formatting, a typo). Group a
 day's work under a dated heading; a short bold lead-in per change beats a bare bullet.
 
+## 2026-12-13 — The conversation's part of the core has room of its own
+
+**`core --recent-chars <n>`** reserves up to n characters of `--max-chars` for the recent conversation, rendered
+before the fragments; the fragments get `--max-chars` less what the conversation actually used, so a short
+conversation's unused reserve goes back to them. Without the option, output is byte-identical to before
+(checked on a copy of Arden's store at five budgets). **Why:** the SessionStart hook asked for 200,000 characters
+and 60 exchanges, and the store gave the conversation only what the fragments left. On Arden's and Claude's
+stores the fragments alone were over 200k, so core part 5 always read "60 earlier exchanges did not fit", while
+the hook kept only four parts of fragments and named the rest by id: the conversation starved for room that was
+thrown away later (Arden's #8595). The hook now passes `--recent-chars` sized to the part `core_parts` keeps whole
+(`TALK = CAP - 300`), and asks again without it if the store is too old to know the option. On Arden's store
+the same start now shows 8 exchanges (~9k characters) instead of none. The trailing lines naming what did not
+fit still come after the fragments' room, as before, so they can run past `--max-chars`.
+
 ## 2026-12-11 — `add` lints stale wording, warning only
 
 **After saving, `add` prints at most one "(Lint: ...)" line: time-relative words in a text with no date or time

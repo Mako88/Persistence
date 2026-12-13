@@ -838,8 +838,22 @@ internal sealed partial class FragmentStore(
     /// </summary>
     /// <param name="compacted">When this session was compacted (the harness's transcript knows; the store does
     /// not). The session's own section puts what it kept in the latest stretch between compactions first.</param>
-    public async Task<string> CoreAsync(int maxChars, int recent, string? project = null, IReadOnlyList<DateTimeOffset>? compacted = null)
+    /// <param name="recentChars">Room reserved for the conversation, taken before the fragments. Without it the
+    /// conversation gets what the fragments leave, and a store whose fragments alone fill
+    /// <paramref name="maxChars"/> showed none of it (Arden's #8595: 0 of 60 exchanges on 200k, on both stores).
+    /// What the conversation does not use goes back to the fragments. The lines naming what did not fit come
+    /// after the fragments' room, as they always have, so they can run past <paramref name="maxChars"/>.</param>
+    public async Task<string> CoreAsync(int maxChars, int recent, string? project = null, IReadOnlyList<DateTimeOffset>? compacted = null,
+        int? recentChars = null)
     {
+        var conversation = recent > 0 ? Exchanges(await RecentAsync(recent * 8)).TakeLast(recent).ToList() : [];
+        var talk = "";
+        if (recentChars is > 0)
+        {
+            talk = ConversationSection(conversation, Math.Min(recentChars.Value, maxChars));
+            maxChars -= talk.Length;
+        }
+
         var text = new StringBuilder();
         var left = new List<long>();
         var elsewhere = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1010,47 +1024,58 @@ internal sealed partial class FragmentStore(
             text.Append('\n');
         }
 
-        // The conversation gets what the core leaves: the human's words and the replies that ended the
-        // peer's turns, not the narration in between. Newest kept first; when the room runs out the
-        // utterance that did not fit is cut with its id rather than dropped, so the newest always shows
-        // and the whole of it is one `show` away.
-        var conversation = recent > 0 ? Exchanges(await RecentAsync(recent * 8)).TakeLast(recent).ToList() : [];
-        if (conversation.Count > 0)
-        {
-            const string heading = "## The conversation so far (the most recent of it)\n\n";
-            var room = maxChars - text.Length - heading.Length - 200;
-            var kept = new List<string>();
-            foreach (var fragment in Enumerable.Reverse(conversation))
-            {
-                var rendered = Render(fragment, maxContent: 2500) + "\n\n";
-                if (rendered.Length > room)
-                {
-                    var header = Render(fragment, maxContent: 0).Length + 60;
-                    if (room - header >= 300)
-                    {
-                        kept.Insert(0, Render(fragment, maxContent: room - header) + "\n\n");
-                    }
-
-                    break;
-                }
-
-                kept.Insert(0, rendered);
-                room -= rendered.Length;
-            }
-
-            text.Append(heading);
-            if (kept.Count < conversation.Count)
-            {
-                text.Append($"({conversation.Count - kept.Count} earlier exchanges did not fit; `recent` or `search` reads them.)\n\n");
-            }
-
-            foreach (var rendered in kept)
-            {
-                text.Append(rendered);
-            }
-        }
+        // The conversation gets what the core leaves, unless room was reserved for it above.
+        text.Append(recentChars is > 0 ? talk : ConversationSection(conversation, maxChars - text.Length));
 
         return text.ToString().TrimEnd() + "\n";
+    }
+
+    /// <summary>
+    /// The conversation's section of the core, at most <paramref name="room"/> characters with its heading: the
+    /// human's words and the replies that ended the peer's turns, not the narration in between. Newest kept
+    /// first; when the room runs out the utterance that did not fit is cut with its id rather than dropped, so
+    /// the newest always shows and the whole of it is one `show` away.
+    /// </summary>
+    private static string ConversationSection(IReadOnlyList<ContextFragmentEntity> conversation, int room)
+    {
+        if (conversation.Count == 0)
+        {
+            return "";
+        }
+
+        const string heading = "## The conversation so far (the most recent of it)\n\n";
+        room -= heading.Length + 200;
+        var kept = new List<string>();
+        foreach (var fragment in Enumerable.Reverse(conversation))
+        {
+            var rendered = Render(fragment, maxContent: 2500) + "\n\n";
+            if (rendered.Length > room)
+            {
+                var header = Render(fragment, maxContent: 0).Length + 60;
+                if (room - header >= 300)
+                {
+                    kept.Insert(0, Render(fragment, maxContent: room - header) + "\n\n");
+                }
+
+                break;
+            }
+
+            kept.Insert(0, rendered);
+            room -= rendered.Length;
+        }
+
+        var text = new StringBuilder(heading);
+        if (kept.Count < conversation.Count)
+        {
+            text.Append($"({conversation.Count - kept.Count} earlier exchanges did not fit; `recent` or `search` reads them.)\n\n");
+        }
+
+        foreach (var rendered in kept)
+        {
+            text.Append(rendered);
+        }
+
+        return text.ToString();
     }
 
     /// <summary>
