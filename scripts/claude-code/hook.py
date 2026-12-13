@@ -708,13 +708,14 @@ def compactions(event):
     return found
 
 
-def core(event, *args):
-    """The core for this session. A store older than the hook refuses --compacted or --ended with a usage error;
-    then ask without them, rather than put nothing in front of the peer (hook and store are deployed together,
-    but not atomically). Only then: a store that is down or slow was asked twice, and the session waited
-    through both timeouts for the same nothing (Claude's review, 2026-11-09)."""
+def core(event, *args, newer=()):
+    """The core for this session. A store older than the hook refuses --compacted, --ended or what the caller
+    passes as `newer` (--recent-chars) with a usage error; then ask without them, rather than put nothing in front
+    of the peer (hook and store are deployed together, but not atomically). Only then: a store that is down or
+    slow was asked twice, and the session waited through both timeouts for the same nothing (Claude's review,
+    2026-11-09)."""
     base = ("core", *args, "--project", project(event), *session_args(event))
-    extra = (*compactions(event), *ended_args())
+    extra = (*newer, *compactions(event), *ended_args())
     if not extra:
         return store(*base)
     code, out, _ = call_store(*base, *extra)
@@ -777,6 +778,7 @@ def ensure_embedding_server():
 
 
 PARTS = 5  # SessionStart hooks configured, one per part; each injects one piece under CAP
+TALK = CAP - 300  # the conversation's part, kept whole by core_parts; the store reserves it before the fragments
 
 
 def core_parts(whole):
@@ -801,7 +803,7 @@ def core_parts(whole):
         pieces = pieces[:room - 1] + [f"(Fragments that did not fit: {', '.join('#' + i for i in left)}; `show <id>` reads one.)"]
     if talk.strip():
         talk = sep.lstrip("\n") + talk
-        pieces.append(talk if len(talk) <= CAP - 300 else "## The conversation so far (its newest part)\n\n..." + talk[-(CAP - 400):])
+        pieces.append(talk if len(talk) <= TALK else "## The conversation so far (its newest part)\n\n..." + talk[-(TALK - 100):])
     return pieces
 
 
@@ -863,7 +865,10 @@ def session_start(event, part=1):
         ensure_embedding_server()
         ensure()  # the hook server, for this session's messages
     keep_before_core(event)
-    whole = core(event, "--max-chars", str(WHOLE), "--recent", "60")
+    # The conversation has a part of its own, so it has room of its own: given only what the fragments left of
+    # WHOLE, it got none once they filled it, and the parts that would have shown them were dropped anyway
+    # (Arden's #8595: 0 of 60 exchanges, on both stores).
+    whole = core(event, "--max-chars", str(WHOLE), "--recent", "60", newer=("--recent-chars", str(TALK)))
     pieces = core_parts(whole) if whole.strip() else []
     if part > len(pieces):
         return

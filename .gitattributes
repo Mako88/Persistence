@@ -3,3 +3,6 @@ container/computer/tools/* text eol=lf
 *.sh text eol=lf
 container/**/*.yml text eol=lf
 container/**/Dockerfile text eol=lf
+
+# Golden snapshots are compared byte for byte: no line-ending conversion.
+tests/Persistence.Tests/Golden/** -text

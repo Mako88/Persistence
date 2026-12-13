@@ -1137,6 +1137,68 @@ public sealed class FragmentStoreTests : IDisposable
         Assert.Contains("earlier exchanges did not fit", core);
     }
 
+    /// <summary>Twenty fragments of ~1000 characters, more than a 10k core holds, and 30 exchanges of ~320.</summary>
+    private async Task<FragmentStore> CrowdedAsync(int exchanges = 30)
+    {
+        var lines = Enumerable.Range(1, exchanges).Select(i =>
+            $$$"""{"type":"user","uuid":"u{{{i}}}","timestamp":"2026-11-07T01:{{{i:00}}}:00Z","message":{"role":"user","content":"utterance {{{i}}} {{{new string('w', 300)}}}"}}""");
+        File.WriteAllLines(transcript, lines);
+        var store = await OpenAsync();
+        await store.KeepConversationAsync(transcript, "John");
+        for (var i = 0; i < 20; i++)
+        {
+            await store.AddAsync("Personal", $"fragment {i} " + new string('f', 1000), null, 0.5f, null, [], false);
+        }
+
+        return store;
+    }
+
+    private static string Talk(string core) =>
+        core.IndexOf("## The conversation so far", StringComparison.Ordinal) is var at and >= 0 ? core[at..] : "";
+
+    [Fact]
+    public async Task Reserved_room_keeps_the_conversation_when_the_fragments_fill_the_core()
+    {
+        // #8595: the hook asked for 200k and 60 exchanges; the fragments alone were ~202k, so none of the 60 fit.
+        var store = await CrowdedAsync();
+
+        var starved = await store.CoreAsync(maxChars: 10_000, recent: 20);
+        var core = await store.CoreAsync(maxChars: 10_000, recent: 20, recentChars: 3_000);
+
+        Assert.DoesNotContain("utterance 30 ", starved); // the bug, as main has it
+        Assert.Contains("utterance 30 ", core);
+        Assert.Contains("did not fit", core); // fragments still crowded out, and named
+        var talk = Talk(core);
+        Assert.True(talk.Length is > 0 and <= 3_000, $"conversation is {talk.Length} characters");
+        // The fragments got maxChars less what the conversation used; only the line naming what did not fit is past it.
+        var named = core.Split('\n').Single(l => l.Contains("more core fragments did not fit")).Length + 2;
+        Assert.True(core.Length - named <= 10_000, $"core is {core.Length} characters, {named} of them naming the rest");
+    }
+
+    [Fact]
+    public async Task Room_the_conversation_does_not_use_goes_back_to_the_fragments()
+    {
+        var store = await CrowdedAsync(exchanges: 1);
+        static int Shown(string core) => System.Text.RegularExpressions.Regex.Matches(core, @"^\[#\d+ \| Personal", System.Text.RegularExpressions.RegexOptions.Multiline).Count;
+
+        var core = await store.CoreAsync(maxChars: 10_000, recent: 20, recentChars: 5_000);
+        var held = await store.CoreAsync(maxChars: 5_000, recent: 0); // the whole reserve held back, unused
+
+        Assert.Contains("utterance 1 ", core);
+        Assert.True(Shown(core) > Shown(held), $"{Shown(core)} fragments with the leftover, {Shown(held)} with the reserve held");
+    }
+
+    [Fact]
+    public async Task Without_reserved_room_the_conversation_gets_what_the_fragments_leave()
+    {
+        var store = await CrowdedAsync();
+
+        // No flag, or a reserve of 0, is main's core: the same text, the conversation squeezed out.
+        Assert.Equal(await store.CoreAsync(maxChars: 10_000, recent: 20), await store.CoreAsync(maxChars: 10_000, recent: 20, recentChars: 0));
+        Assert.Equal(await store.CoreAsync(maxChars: 40_000, recent: 20), await store.CoreAsync(maxChars: 40_000, recent: 20, recentChars: null));
+        Assert.Contains("utterance 30 ", await store.CoreAsync(maxChars: 40_000, recent: 20));
+    }
+
     /// <summary>A prompt the local side typed, as one transcript line.</summary>
     private static string Prompt(string id, string at, string text) =>
         System.Text.Json.JsonSerializer.Serialize(new { type = "user", uuid = id, timestamp = at, message = new { role = "user", content = text } });

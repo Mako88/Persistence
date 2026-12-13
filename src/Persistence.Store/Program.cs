@@ -109,9 +109,12 @@ const string Usage = """
                                             --propose changes nothing and writes every change as a proposal
       whoami                                whose store this is, and its file
       guide                                 how to curate your own store: what to keep, how to write it, the core
-      core [--max-chars 40000] [--recent 20] [--project <name>] [--compacted <time>]...
+      core [--max-chars 40000] [--recent 20] [--recent-chars <n>] [--project <name>] [--compacted <time>]...
                                             identity, relationships, personal, summaries, then the
                                             recent conversation: what a harness puts in front of the peer.
+                                            --recent-chars reserves up to n characters of --max-chars for the
+                                            conversation before the fragments; what it leaves unused goes
+                                            back to them. Without it the conversation gets what is left.
                                             Fragments tagged project/<name> come in only for that project.
                                             --compacted (repeatable) gives the session's compaction times:
                                             what it kept since the latest leads its section, by importance.
@@ -690,7 +693,9 @@ static async Task<int> Run(CommandLine line, FragmentStore store)
             var compacted = line.GetAll("compacted").Select(raw =>
                 DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
                     ? at : throw new UsageException($"--compacted must be a time (ISO 8601), not '{raw}'.")).ToList();
-            Console.Write(await store.CoreAsync(line.GetInt("max-chars", 40000), line.GetInt("recent", 20), line.Get("project"), compacted));
+            var recentChars = line.GetInt("recent-chars", 0);
+            Console.Write(await store.CoreAsync(line.GetInt("max-chars", 40000), line.GetInt("recent", 20), line.Get("project"), compacted,
+                recentChars > 0 ? recentChars : null));
             break;
         case "rescore-conversation":
             Console.WriteLine($"rescored {await store.RescoreConversationAsync()} past utterances by salience");
