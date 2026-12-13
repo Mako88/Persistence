@@ -13,8 +13,10 @@ day's work under a dated heading; a short bold lead-in per change beats a bare b
 
 **`core --recent-chars <n>`** reserves up to n characters of `--max-chars` for the recent conversation, rendered
 before the fragments; the fragments get `--max-chars` less what the conversation actually used, so a short
-conversation's unused reserve goes back to them. Without the option, output is byte-identical to before
-(checked on a copy of Arden's store at five budgets). **Why:** the SessionStart hook asked for 200,000 characters
+conversation's unused reserve goes back to them. Without the option, output is byte-identical to before:
+`CoreGoldenTests` holds it to snapshots main (9a50de0) wrote for a fixed store at eight budget/length cases
+(conversation crowded out, cut part way, all in), after Claude's review found the first test compared the
+branch only with itself. **Why:** the SessionStart hook asked for 200,000 characters
 and 60 exchanges, and the store gave the conversation only what the fragments left. On Arden's and Claude's
 stores the fragments alone were over 200k, so core part 5 always read "60 earlier exchanges did not fit", while
 the hook kept only four parts of fragments and named the rest by id: the conversation starved for room that was
