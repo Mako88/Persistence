@@ -629,6 +629,23 @@ public class ConversationFlowTests : IClassFixture<ApiTestFixture>
     }
 
     [Fact]
+    public async Task YieldWithoutReply_CaptureLandsInTheFixtureWorkspace_NotTheSharedTempDir()
+    {
+        // A turn that ends without a reply captures its raw output. With no workspace that capture
+        // falls back to $TMPDIR/persistence-abnormal-output, which is how this suite used to leave
+        // ~27 files behind per run. The fixture gives each instance its own workspace, deleted on dispose.
+        var captures = Path.Combine(api.Workspace, "abnormal-output");
+        var before = Directory.Exists(captures) ? Directory.GetFiles(captures).Length : 0;
+
+        await api.RunTurnAsync("Say nothing.", "<think>Nothing to say.</think><continue>false</continue>");
+
+        Assert.True(Directory.Exists(captures), $"no capture directory at {captures}");
+        var files = Directory.GetFiles(captures);
+        Assert.True(files.Length > before, $"expected a new capture in {captures}");
+        Assert.Contains(files, f => f.EndsWith("-yielded-without-replying.txt"));
+    }
+
+    [Fact]
     public async Task UnparseableResponse_DoesNotCrash_AndCanRecover()
     {
         var client = api.CreateClient();
